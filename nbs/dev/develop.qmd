@@ -1,5 +1,6 @@
 ---
 title: Notes For Developers
+order: 6
 ---
 
 ## Development Editable Install

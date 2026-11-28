@@ -22,7 +22,7 @@ Documentation = "https://docs.fast.ai/"
 fastai = "fastai._modidx:d"
 
 [project.optional-dependencies]
-dev = ['nbdev[exec]>=3.3.32', 'ipywidgets', 'lightning', 'pytorch-ignite', 'transformers', 'sentencepiece', 'tensorboard', 'pydicom', 'catalyst', 'flask_compress', 'captum>=0.4.1,<=0.8.0', 'flask', 'wandb', 'kornia', 'scikit-image', 'comet_ml', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
+dev = ['nbdev[exec]>=3.3.32', 'ipywidgets', 'lightning', 'transformers', 'sentencepiece', 'pydicom', 'wandb', 'scikit-image', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
 
 
 [project.scripts]
@@ -41,7 +41,6 @@ allowed_cell_metadata_keys = ['solveit_ai']
 tst_flags = ['slow', 'cpp', 'cuda', 'multicuda']
 test_setup = 'fastai.data.external:prefetch_data'
 jupyter_hooks = true
-custom_sidebar = true
 
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]

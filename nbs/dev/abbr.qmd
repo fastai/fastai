@@ -1,5 +1,6 @@
 ---
 title: fastai Abbreviation Guide
+order: 3
 ---
 
 As mentioned in the [fastai style](style.html),
