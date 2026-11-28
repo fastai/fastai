@@ -1,5 +1,6 @@
 ---
 title: Performance Tips and Tricks
+order: 7
 ---
 
 This document will show you how to speed things up and get more out of your GPU/CPU.
