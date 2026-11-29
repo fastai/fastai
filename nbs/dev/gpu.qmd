@@ -1,5 +1,6 @@
 ---
 title: Working with GPU
+order: 5
 ---
 
 ## GPU Monitoring
