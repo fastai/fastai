@@ -1,5 +1,6 @@
 ---
 Title: fastai Style Guide
+order: 4
 ---
 
 ## fastai coding style

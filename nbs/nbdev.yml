@@ -7,3 +7,8 @@ website:
   description: "fastai simplifies training fast and accurate neural nets using modern best practices"
   repo-branch: main
   repo-url: "https://github.com/fastai/fastai"
+
+format-links:
+  - html
+  - format: commonmark
+    text: Markdown
