@@ -107,9 +107,7 @@ class FocalLoss(Module):
 
 class FocalLossFlat(BaseLoss):
     """
-    Same as CrossEntropyLossFlat but with focal paramter, `gamma`. Focal loss is introduced by Lin et al. 
-    https://arxiv.org/pdf/1708.02002.pdf. Note the class weighting factor in the paper, alpha, can be 
-    implemented through pytorch `weight` argument passed through to F.cross_entropy.
+    Same as CrossEntropyLossFlat but with focal paramter, `gamma`. Focal loss is introduced by Lin et al. https://arxiv.org/pdf/1708.02002.pdf. Note the class weighting factor in the paper, alpha, can be implemented through pytorch `weight` argument passed through to F.cross_entropy.
     """
     y_int = True # y interpolation
     @use_kwargs_dict(keep=True, weight=None, reduction='mean')
