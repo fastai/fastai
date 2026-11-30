@@ -1,22 +1,22 @@
-name: Deploy to GitHub Pages
-
-on:
+name: Docs
+'on':
   push:
-    branches: [main]
+    branches:
+    - main
   workflow_dispatch:
-
 permissions:
   contents: read
-
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
 jobs:
   deploy:
-    name: Deploy to GitHub Pages
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.docs.outputs.page_url }}
     steps:
-    - uses: AnswerDotAI/workflows/quarto-rsync3@master
-      with:
-        username: jeremyphoward
-        hostname: vps19524.dreamhostps.com
-        dest_path: docs.fast.ai
-        ssh_key: ${{ secrets.DH_KEY }}
-        delete: 'yes'
+    - id: docs
+      uses: AnswerDotAI/workflows/octavo-docs@master
