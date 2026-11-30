@@ -65,6 +65,8 @@ def replace_wrep(t):
 # %% ../../nbs/text/30_text.core.ipynb #2b43950d
 def fix_html(x):
     "Various messy things we've seen in documents"
+    x = x.replace('&amp;', '&').replace('&#39;', "'").replace('&#146;', "'").replace('&nbsp;', ' ').replace(
+        '&#36;', '$').replace('&quot;', "'")
     x = x.replace('#39;', "'").replace('amp;', '&').replace('#146;', "'").replace('nbsp;', ' ').replace(
         '#36;', '$').replace('\\n', "\n").replace('quot;', "'").replace('<br />', "\n").replace(
         '\\"', '"').replace('<unk>',UNK).replace(' @.@ ','.').replace(' @-@ ','-').replace('...',' …')
