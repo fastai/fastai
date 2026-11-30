@@ -261,9 +261,7 @@ def to_float(b):
 defaults.use_cuda = None
 
 # %% ../nbs/core/00_torch_core.ipynb #a1aec166
-def _has_mps():
-    if nested_attr(torch, 'backends.mps.is_available', noop)(): return True
-    return nested_attr(torch, 'backends.mps.is_built', False)()
+def _has_mps(): return nested_attr(torch, 'backends.mps.is_available', noop)()
 
 def default_device(use=-1):
     "Return or set default device; `use_cuda`: -1 - CUDA/mps if available; True - error if not available; False - CPU"

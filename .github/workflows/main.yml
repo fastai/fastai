@@ -55,7 +55,7 @@ jobs:
       if: env.download == 'true' && steps.cache.outputs.cache-hit != 'true'
       run: |
         wget https://raw.githubusercontent.com/fastai/docker-containers/master/fastai/tmp_scripts/download_testdata.py
-        ipython download_testdata.py
+        python download_testdata.py
         mkdir -p $HOME/.fastai/data
         find $HOME/.fastai/archive/ -name "*.tgz" -exec tar -xzvf {} -C $HOME/.fastai/data \;
     - name: Test notebooks batch ${{matrix.nb_dec}}${{matrix.nb_unit}}
