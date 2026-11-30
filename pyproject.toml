@@ -22,7 +22,7 @@ Documentation = "https://docs.fast.ai/"
 fastai = "fastai._modidx:d"
 
 [project.optional-dependencies]
-dev = ['nbdev[exec]>=3.3.32', 'ipywidgets', 'lightning', 'transformers', 'sentencepiece', 'pydicom', 'wandb', 'scikit-image', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
+dev = ['nbdev[exec]>=3.3.38', 'ipywidgets', 'lightning', 'transformers', 'sentencepiece', 'pydicom', 'wandb', 'scikit-image', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
 
 
 [project.scripts]
