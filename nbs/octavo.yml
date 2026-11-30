@@ -1,0 +1,18 @@
+math: dollars
+title: fastai
+site-url: https://docs.fast.ai
+favicon: images/favicon.ico
+description: fastai simplifies training fast and accurate neural nets using modern
+  best practices
+open-graph:
+  image: https://docs.fast.ai/images/layered.png
+twitter-card:
+  creator: '@jeremyphoward'
+  site: '@fastdotai'
+  image: https://docs.fast.ai/images/layered.png
+toc: true
+toc-depth: 4
+tools:
+- icon: github
+  href: https://github.com/fastai/fastai
+  label: GitHub
