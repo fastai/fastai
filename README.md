@@ -57,7 +57,7 @@ It's very easy to migrate from plain PyTorch or any other PyTorch-based library,
 
 Due to python multiprocessing issues on Jupyter and Windows, `num_workers` of `Dataloader` is reset to 0 automatically to avoid Jupyter hanging. This makes tasks such as computer vision in Jupyter on Windows many times slower than on Linux. This limitation doesn't exist if you use fastai from a script.
 
-See [this example](https://github.com/fastai/fastai/blob/master/nbs/examples/dataloader_spawn.py) to fully leverage the fastai API on Windows.
+See [this example](https://github.com/fastai/fastai/blob/main/ship/examples/dataloader_spawn.py) to fully leverage the fastai API on Windows.
 
 We recommend using Windows Subsystem for Linux (WSL) instead -- if you do that, you can use the regular Linux installation approach, and you won't have any issues with `num_workers`.
 
