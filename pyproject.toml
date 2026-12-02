@@ -7,7 +7,7 @@ name = "fastai"
 dynamic = ["version"]
 description = "fastai simplifies training fast and accurate neural nets using modern best practices"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{name = "Jeremy Howard, Sylvain Gugger, and contributors", email = "info@fast.ai"}]
 keywords = ['fastai,', 'deep', 'learning,', 'machine', 'learning']
@@ -18,11 +18,11 @@ dependencies = ['fastdownload>=0.0.8,<2', 'fastcore>=2.2.22', 'fasttransform>=0.
 Repository = "https://github.com/fastai/fastai"
 Documentation = "https://docs.fast.ai/"
 
-[project.entry-points.nbdev]
-fastai = "fastai._modidx:d"
 
+[project.entry-points.fastship]
+fastai = "fastai._modidx:d"
 [project.optional-dependencies]
-dev = ['nbdev', 'ipywidgets', 'lightning', 'pytorch-ignite', 'transformers', 'sentencepiece', 'tensorboard', 'pydicom', 'catalyst', 'flask_compress', 'captum>=0.4.1,<=0.8.0', 'flask', 'wandb', 'kornia', 'scikit-image', 'comet_ml', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
+dev = ['fastship', 'ipywidgets', 'lightning', 'transformers', 'sentencepiece', 'pydicom', 'wandb', 'scikit-image', 'albumentations', 'opencv-python', 'pyarrow', 'ninja', 'timm>=0.9', 'accelerate>=0.21', 'ipykernel']
 
 
 [project.scripts]
@@ -34,13 +34,33 @@ version = {attr = "fastai.__version__"}
 [tool.setuptools.packages.find]
 include = ["fastai"]
 
-[tool.nbdev]
-allowed_metadata_keys = ['solveit']
-allowed_cell_metadata_keys = ['solveit_ai']
-tst_flags = ['slow', 'cpp', 'cuda', 'multicuda']
-test_setup = 'fastai.data.external:prefetch_data'
-jupyter_hooks = true
-custom_sidebar = true
-
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
+
+[tool.fastship]
+to-meta = ["export"]
+allowed-metadata-keys = ['solveit']
+allowed-cell-metadata-keys = ['solveit_ai']
+tst-flags = ['slow', 'cpp', 'cuda', 'multicuda']
+test-setup = 'fastai.data.external:prefetch_data'
+jupyter-hooks = true
+math = "dollars"
+title = "fastai"
+site-url = "https://docs.fast.ai"
+favicon = "images/favicon.ico"
+description = "fastai simplifies training fast and accurate neural nets using modern best practices"
+toc = true
+toc-depth = 4
+
+[tool.fastship.open-graph]
+image = "https://docs.fast.ai/images/layered.png"
+
+[tool.fastship.twitter-card]
+creator = "@jeremyphoward"
+site = "@fastdotai"
+image = "https://docs.fast.ai/images/layered.png"
+
+[[tool.fastship.tools]]
+icon = "github"
+href = "https://github.com/fastai/fastai"
+label = "GitHub"
