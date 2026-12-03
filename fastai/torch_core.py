@@ -763,15 +763,18 @@ def base_doc(elt):
     "Print a base documentation of `elt`"
     name = getattr(elt, '__qualname__', getattr(elt, '__name__', ''))
     print(f'{name}{inspect.signature(elt)}\n{inspect.getdoc(elt)}\n')
-    print('To get a prettier result with hyperlinks to source code and documentation, install nbdev: pip install nbdev')
+    print('To get a prettier result with hyperlinks to source code and documentation, install fastship: pip install fastship')
 
 # %% #3c35ba6c
 def doc(elt):
-    "Try to use doc form nbdev and fall back to `base_doc`"
+    "Try to use `show_doc` from `fastship` and fall back to `base_doc`"
     try:
-        from nbdev.showdoc import doc
-        doc(elt)
-    except: base_doc(elt)
+        from IPython.display import display
+        from fastship.showdoc import show_doc
+        res = show_doc(elt)
+        if res is not None: return display(res)
+    except: pass
+    base_doc(elt)
 
 # %% #c2a57272
 def nested_reorder(t, idxs):

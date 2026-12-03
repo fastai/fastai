@@ -44,14 +44,14 @@ Here are some ways that you can learn a lot about the library, whilst also contr
 
 ## How to submit notebook PRs?
 
-Please run [`nbdev-install-hooks`](https://nbdev.fast.ai/api/clean.html#nbdev_install_hooks) in your terminal after cloning the repository. This sets up git hooks, which clean up the notebooks to remove the extraneous stuff stored in the notebooks (e.g. which cells you ran) which causes unnecessary merge conflicts.
+Please run [`ship-clean`](https://ship.fast.ai/api/clean.html#ship_clean) before committing (or configure the [fastship git diff and merge drivers](https://ship.fast.ai/tutorials/git_friendly_jupyter.html)) to strip superfluous notebook metadata and avoid merge conflicts.
 
-If you made a change to the notebooks in one of the exported cells, you can export it to the library with [`nbdev-export`](https://nbdev.fast.ai/api/doclinks.html#nbdev_export).
-If you made a change to the library, you can export it back to the notebooks with [`nbdev-update`](https://nbdev.fast.ai/api/sync.html#nbdev_update).
+If you made a change to the notebooks in one of the exported cells, you can export it to the library with [`ship-export`](https://ship.fast.ai/api/export.html#ship_export).
+If you made a change to the library, you can export it back to the notebooks with [`ship-sync`](https://ship.fast.ai/api/sync.html#ship_update).
 
-Furthermore, you can run tests in parallel by launching [`nbdev-test`](https://nbdev.fast.ai/api/test.html#nbdev_test).
+Furthermore, you can run tests in parallel by launching [`ship-test`](https://ship.fast.ai/api/test.html#ship_test).
 
-If you'd like to learn the nbdev commands available and more about the project, please visit [`the docs`](https://nbdev.fast.ai/getting_started.html#how-to-use-nbdev).
+If you'd like to learn the fastship commands available and more about the project, please visit [the docs](https://ship.fast.ai/getting_started.html#how-to-use-fastship).
 
 
 ## PR submission guidelines
@@ -80,5 +80,5 @@ If you'd like to learn the nbdev commands available and more about the project, 
 
 ## Do you want to contribute to the documentation?
 
-* Docs are automatically created from the notebooks in the `/nbs` directory.
+* Docs are automatically created from the notebooks in the `/ship` directory.
 * To switch the `docs` submodule to ssh, `cd docs && git remote set-url origin git@github.com:fastai/fastai-docs.git`
