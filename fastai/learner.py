@@ -435,17 +435,16 @@ def export(self:Learner, fname='export.pkl', pickle_module=cloudpickle, pickle_p
     "Export the content of `self` without the items and the optimizer state for inference"
     if rank_distrib(): return # don't export if child proc
     self._end_cleanup()
-    old_dbunch = self.dls
-    self.dls = self.dls.new_empty()
-    state = self.opt.state_dict() if self.opt is not None else None
-    self.opt = None
-    with warnings.catch_warnings():
-        #To avoid the warning that come from PyTorch about model not being checked
-        warnings.simplefilter("ignore")
-        torch.save(self, self.path/fname, pickle_module=pickle_module, pickle_protocol=pickle_protocol)
-    self.create_opt()
-    if state is not None: self.opt.load_state_dict(state)
-    self.dls = old_dbunch
+    old_dbunch,old_opt = self.dls,self.opt
+    try:
+        self.dls = self.dls.new_empty()
+        self.opt = None
+        with warnings.catch_warnings():
+            #To avoid the warning that come from PyTorch about model not being checked
+            warnings.simplefilter("ignore")
+            torch.save(self, self.path/fname, pickle_module=pickle_module, pickle_protocol=pickle_protocol)
+    finally:
+        self.dls,self.opt = old_dbunch,old_opt
 
 # %% #7fd3a9ae
 def load_learner(fname, cpu=True, pickle_module=pickle):
