@@ -122,6 +122,7 @@ def EndSplitter(valid_pct=0.2, valid_last=True):
     def _inner(o):
         idxs = range_of(o)
         cut = int(valid_pct * len(o))
+        if cut==0: return idxs,[]
         return (idxs[:-cut], idxs[-cut:]) if valid_last else (idxs[cut:],idxs[:cut])
     return _inner
 
