@@ -2,6 +2,17 @@
 
 <!-- do not remove -->
 
+## 2.8.13
+
+### Breaking Changes
+
+- Remove unmaintained callbacks and kornia dependency, use fork on Linux, and reorganize docs ([#4211](https://github.com/fastai/fastai/pull/4211)), thanks to [@jph00](https://github.com/jph00)
+
+### Bug Fixes
+
+- Fix imports on PyTorch 2.16 and version reporting in show_install() ([#4224](https://github.com/fastai/fastai/pull/4224)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.8.12
 
 ### New Features
