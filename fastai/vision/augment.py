@@ -354,8 +354,8 @@ def _grid_sample(x, coords, mode='bilinear', padding_mode='reflection', align_co
         mn,mx = coords.min(),coords.max()
         # max amount we're affine zooming by (>1 means zooming in)
         z = 1/(mx-mn).item()*2
-        # amount we're resizing by, with 100% extra margin
-        d = min(x.shape[-2]/coords.shape[-2], x.shape[-1]/coords.shape[-1])/2
+        # Compare image and grid spatial dimensions; the grid ends in (x, y).
+        d = min(x.shape[-2]/coords.shape[-3], x.shape[-1]/coords.shape[-2])/2
         # If we're resizing up by >200%, and we're zooming less than that, interpolate first
         if d>1 and d>z: x = F.interpolate(x, scale_factor=1/d, mode='area', recompute_scale_factor=True)
     return F.grid_sample(x, coords, mode=mode, padding_mode=padding_mode, align_corners=align_corners)
