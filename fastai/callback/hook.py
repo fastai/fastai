@@ -171,6 +171,7 @@ def _get_shapes(o, bs):
 
 def _print_shapes(o, bs):
     if isinstance(o, torch.Size): return _get_shapes(o, bs)
+    elif isinstance(o, dict): return _print_shapes(o[first(o)], bs) if o else ''
     elif isinstance(o, tuple): return _print_shapes(o[0], bs) if o else ''
     else: return str([_print_shapes(x, bs) for x in o])
 
