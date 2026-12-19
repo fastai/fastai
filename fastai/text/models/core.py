@@ -96,8 +96,8 @@ class SentenceEncoder(Module):
         mask = input == self.pad_idx
         outs,masks = [],[]
         for i in range(0, sl, self.bptt):
-            #Note: this expects that sequence really begins on a round multiple of bptt
-            real_bs = (input[:,i] != self.pad_idx).long().sum()
+            # In a partial final chunk, trailing padding can leave gaps between active rows.
+            real_bs = bs if sl-i < self.bptt else (input[:,i] != self.pad_idx).long().sum()
             o = self.module(input[:real_bs,i: min(i+self.bptt, sl)])
             if self.max_len is None or sl-i <= self.max_len:
                 outs.append(o)
