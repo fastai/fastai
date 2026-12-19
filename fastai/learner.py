@@ -270,7 +270,10 @@ class Learner(GetAttr):
             if wd is not None: self.opt.set_hypers(wd=wd)
             self.opt.set_hypers(lr=self.lr if lr is None else lr)
             self.n_epoch = n_epoch
-            self._with_events(self._do_fit, 'fit', CancelFitException, self._end_cleanup)
+            previous_fit = self.__dict__.get('_fit_token')
+            self._fit_token = object()
+            try: self._with_events(self._do_fit, 'fit', CancelFitException, self._end_cleanup)
+            finally: self._fit_token = previous_fit
 
     def _end_cleanup(self): self.dl,self.xb,self.yb,self.pred,self.loss = None,(None,),(None,),None,None
     def __enter__(self): self(_before_epoch); return self
