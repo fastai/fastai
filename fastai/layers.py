@@ -12,9 +12,8 @@ __all__ = ['NormType', 'inplace_relu', 'Mish', 'Swish', 'module', 'Identity', 'L
            'ConvLayer', 'AdaptiveAvgPool', 'MaxPool', 'AvgPool', 'trunc_normal_', 'Embedding', 'SelfAttention',
            'PooledSelfAttention2d', 'SimpleSelfAttention', 'icnr_init', 'PixelShuffle_ICNR', 'sequential',
            'SequentialEx', 'MergeLayer', 'Cat', 'SimpleCNN', 'ProdLayer', 'SEModule', 'ResBlock', 'SEBlock',
-           'SEResNeXtBlock', 'SeparableBlock', 'TimeDistributed', 'swish', 'SwishJit', 'MishJitAutoFn', 'mish',
-           'MishJit', 'ParameterModule', 'children_and_parameters', 'has_children', 'flatten_model', 'NoneReduce',
-           'in_channels']
+           'SEResNeXtBlock', 'SeparableBlock', 'TimeDistributed', 'swish', 'mish', 'ParameterModule',
+           'children_and_parameters', 'has_children', 'flatten_model', 'NoneReduce', 'in_channels']
 
 # %% #c0d0432b
 from .imports import *
@@ -548,70 +547,18 @@ class TimeDistributed(Module):
     def __repr__(self):
         return f'TimeDistributed({self.module})'
 
-# %% #b574069f
-from torch.jit import script
-
-# %% #ebf842f4
-@script
-def _swish_jit_fwd(x): return x.mul(torch.sigmoid(x))
-
-@script
-def _swish_jit_bwd(x, grad_output):
-    x_sigmoid = torch.sigmoid(x)
-    return grad_output * (x_sigmoid * (1 + x * (1 - x_sigmoid)))
-
-class _SwishJitAutoFn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, x):
-        ctx.save_for_backward(x)
-        return _swish_jit_fwd(x)
-
-    @staticmethod
-    def backward(ctx, grad_output):
-        x = ctx.saved_variables[0]
-        return _swish_jit_bwd(x, grad_output)
-
 # %% #58c329c4
 def swish(x, inplace=False): F.silu(x, inplace=inplace)
 
-# %% #68aa98c3
-class SwishJit(Module):
-    def forward(self, x): return _SwishJitAutoFn.apply(x)
-
-# %% #25af1caa
-@script
-def _mish_jit_fwd(x): return x.mul(torch.tanh(F.softplus(x)))
-
-@script
-def _mish_jit_bwd(x, grad_output):
-    x_sigmoid = torch.sigmoid(x)
-    x_tanh_sp = F.softplus(x).tanh()
-    return grad_output.mul(x_tanh_sp + x * x_sigmoid * (1 - x_tanh_sp * x_tanh_sp))
-
-class MishJitAutoFn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, x):
-        ctx.save_for_backward(x)
-        return _mish_jit_fwd(x)
-
-    @staticmethod
-    def backward(ctx, grad_output):
-        x = ctx.saved_variables[0]
-        return _mish_jit_bwd(x, grad_output)
-
 # %% #6045af6e
 def mish(x, inplace=False): return F.mish(x, inplace=inplace)
-
-# %% #255c3485
-class MishJit(Module):
-    def forward(self, x): return MishJitAutoFn.apply(x)
 
 # %% #5da4007d
 Mish = nn.Mish
 Swish = nn.SiLU
 
 # %% #819daafd
-for o in swish,Swish,SwishJit,mish,Mish,MishJit: o.__default_init__ = kaiming_uniform_
+for o in swish,Swish,mish,Mish: o.__default_init__ = kaiming_uniform_
 
 # %% #6278d60f
 class ParameterModule(Module):

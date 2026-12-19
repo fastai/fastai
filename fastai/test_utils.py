@@ -79,16 +79,15 @@ def nvidia_mem():
 def show_install(show_nvidia_smi:bool=False):
     "Print user's setup information"
 
-    import fastai, platform, fastprogress, fastcore
+    import platform
+    from importlib.metadata import version
 
     rep = []
     opt_mods = []
 
     rep.append(["=== Software ===", None])
     rep.append(["python", platform.python_version()])
-    rep.append(["fastai", fastai.__version__])
-    rep.append(["fastcore", fastcore.__version__])
-    rep.append(["fastprogress", fastprogress.__version__])
+    for pkg in ('fastai','fastcore','fastprogress'): rep.append([pkg, version(pkg)])
     rep.append(["torch",  torch.__version__])
 
     # nvidia-smi
