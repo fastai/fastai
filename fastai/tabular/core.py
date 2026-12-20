@@ -93,7 +93,6 @@ def cont_cat_split(df, max_card=20, dep_var=None):
     return cont_names, cat_names
 
 # %% #9a3b6c97
-# chkstyle: skip
 def df_shrink_dtypes(df, skip=[], obj2cat=True, int2uint=False):
     "Return any possible smaller data types for DataFrame columns. Allows `object`->`category`, `int`->`uint`, and exclusion."
 
