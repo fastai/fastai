@@ -19,12 +19,9 @@ def emb_sz_rule(
     return min(600, round(1.6 * n_cat**0.56))
 
 # %% #aaf47c66
-def _one_emb_sz(classes, n, sz_dict=None):
-    "Pick an embedding size for `n` depending on `classes` if not given in `sz_dict`."
-    sz_dict = ifnone(sz_dict, {})
+def _one_emb_sz(classes, n, sz_dict):
     n_cat = len(classes[n])
-    sz = sz_dict.get(n, int(emb_sz_rule(n_cat)))  # rule of thumb
-    return n_cat,sz
+    return n_cat, sz_dict.get(n, emb_sz_rule(n_cat))
 
 # %% #777807fb
 def get_emb_sz(
@@ -32,6 +29,7 @@ def get_emb_sz(
     sz_dict:dict=None # Dictionary of {'class_name' : size, ...} to override default `emb_sz_rule` 
 ) -> list: # List of embedding sizes for each category
     "Get embedding size for each cat_name in `Tabular` or `TabularPandas`, or populate embedding size manually using sz_dict"
+    sz_dict = ifnone(sz_dict, {})
     return [_one_emb_sz(to.classes, n, sz_dict) for n in to.cat_names]
 
 # %% #75c40873

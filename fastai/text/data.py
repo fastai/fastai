@@ -168,7 +168,8 @@ def pad_input_chunk(samples, n_inp=1,**kwargs):
 class Pad_Chunk(DisplayedTransform):
     "Pad `samples` by adding padding by chunks of size `seq_len`"
     def __init__(self, pad_idx=1, pad_first=True, seq_len=72,decode=True,**kwargs):
-        store_attr('pad_idx, pad_first, seq_len,seq_len')
+        store_attr('pad_idx, pad_first, seq_len')
+        self._decode = decode
         super().__init__(**kwargs)
     def before_call(self, b):
         "Set `self.max_len` before encodes" 
@@ -178,8 +179,7 @@ class Pad_Chunk(DisplayedTransform):
         return super().__call__(tuple(b), **kwargs)
     def encodes(self, x:TensorText):
         return pad_chunk(x,pad_idx=self.pad_idx, pad_first=self.pad_first, seq_len=self.seq_len, pad_len=self.max_len)
-    def decodes(self, o:TensorText):
-        return o[o != self.pad_idx] if self.decode else o
+    def decodes(self, o:TensorText): return o[o != self.pad_idx] if self._decode else o
 
 # %% #c61cd6bb
 def _default_sort(x): return len(x[0])
