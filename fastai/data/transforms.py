@@ -23,29 +23,24 @@ from sklearn.model_selection import train_test_split
 import posixpath
 
 # %% #889ed2fe
-def _get_files(p, fs, extensions=None):
+def _get_files(p, fs, extensions):
     p = Path(p)
-    res = [p/f for f in fs if not f.startswith('.')
-           and ((not extensions) or f'.{f.split(".")[-1].lower()}' in extensions)]
-    return res
+    return [p/f for f in fs if not f.startswith('.') and (not extensions or f'.{f.rsplit(".",1)[-1].lower()}' in extensions)]
 
 # %% #7da88226
 def get_files(path, extensions=None, recurse=True, folders=None, followlinks=True):
     "Get all the files in `path` with optional `extensions`, optionally with `recurse`, only in `folders`, if specified."
     path = Path(path)
-    folders=L(folders)
-    extensions = setify(extensions)
-    extensions = {e.lower() for e in extensions}
-    if recurse:
-        res = []
-        for i,(p,d,f) in enumerate(os.walk(path, followlinks=followlinks)): # returns (dirpath, dirnames, filenames)
-            if len(folders) !=0 and i==0: d[:] = [o for o in d if o in folders]
-            else:                         d[:] = [o for o in d if not o.startswith('.')]
-            if len(folders) !=0 and i==0 and '.' not in folders: continue
-            res += _get_files(p, f, extensions)
-    else:
-        f = [o.name for o in os.scandir(path) if o.is_file()]
-        res = _get_files(path, f, extensions)
+    folders = L(folders)
+    extensions = {e.lower() for e in setify(extensions)}
+    if not recurse: return L(_get_files(path, (o.name for o in os.scandir(path) if o.is_file()), extensions))
+    res = []
+    for i,(p,dirs,files) in enumerate(os.walk(path, followlinks=followlinks)):
+        if i==0 and folders:
+            dirs[:] = [d for d in dirs if d in folders]
+            if '.' not in folders: continue
+        else: dirs[:] = [d for d in dirs if not d.startswith('.')]
+        res += _get_files(p, files, extensions)
     return L(res)
 
 # %% #7facd818

@@ -77,9 +77,8 @@ class _BaseOptimizer():
 # %% #b7ca4624
 def _update(
     state:dict,
-    new=None # New values to update `state` dict
+    new # New values to update `state` dict
 ):
-    if new is None: return state
     if isinstance(new, dict): state.update(new)
     return state
 
@@ -208,7 +207,7 @@ def RMSProp(
     cbs = [weight_decay] if decouple_wd else [l2_reg]
     cbs += ([average_sqr_grad] if mom==0. else [average_grad, average_sqr_grad])
     cbs.append(rms_prop_step)
-    return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, wd=wd)
+    return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd)
 
 # %% #c0b57544
 def step_stat(p, step=0, **kwargs):
@@ -449,11 +448,7 @@ pytorch_hp_map = {'momentum': 'mom', 'weight_decay': 'wd', 'alpha': 'sqr_mom', '
 
 # %% #6d880891
 def _convert_params(o:list) -> list:
-    splitter = []
-    for group in o:
-        if isinstance(group, dict): splitter.append(group)
-        else: splitter.append({'params':group})
-    return splitter
+    return [group if isinstance(group, dict) else {'params': group} for group in o]
 
 # %% #84a670ee
 class OptimWrapper(_BaseOptimizer, GetAttr):

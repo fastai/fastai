@@ -15,7 +15,7 @@ __all__ = ['UNK', 'PAD', 'BOS', 'EOS', 'FLD', 'TK_REP', 'TK_WREP', 'TK_UP', 'TK_
 from ..torch_basics import *
 from ..data.all import *
 from multiprocessing import get_context
-from concurrent.futures import as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # %% #82f8f4b3
 import html
