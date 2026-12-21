@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.8.15
+
+### New Features
+
+- Share loss reduction across FocalLoss, DiceLoss and MixUp ([#4226](https://github.com/fastai/fastai/pull/4226)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.8.14
 
 ### Breaking Changes
