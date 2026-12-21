@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.8.14
+
+### Breaking Changes
+
+- Honor training and model options ([#4225](https://github.com/fastai/fastai/pull/4225)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.8.13
 
 ### Breaking Changes
