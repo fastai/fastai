@@ -114,14 +114,14 @@ class ImageDataLoaders(DataLoaders):
     def from_folder(cls, path, train='train', valid='valid', valid_pct=None, seed=None, vocab=None, item_tfms=None,
                     batch_tfms=None, img_cls=PILImage, **kwargs):
         "Create from imagenet style dataset in `path` with `train` and `valid` subfolders (or provide `valid_pct`)"
-        splitter = GrandparentSplitter(train_name=train, valid_name=valid) if valid_pct is None else RandomSplitter(valid_pct, seed=seed)
-        get_items = get_image_files if valid_pct else partial(get_image_files, folders=[train, valid])
-        dblock = DataBlock(blocks=(ImageBlock(img_cls), CategoryBlock(vocab=vocab)),
-                           get_items=get_items,
-                           splitter=splitter,
-                           get_y=parent_label,
-                           item_tfms=item_tfms,
-                           batch_tfms=batch_tfms)
+        if valid_pct is None:
+            splitter = GrandparentSplitter(train_name=train, valid_name=valid)
+            get_items = partial(get_image_files, folders=[train, valid])
+        else:
+            splitter = RandomSplitter(valid_pct, seed=seed)
+            get_items = get_image_files
+        dblock = DataBlock(blocks=(ImageBlock(img_cls), CategoryBlock(vocab=vocab)), get_items=get_items, splitter=splitter,
+            get_y=parent_label, item_tfms=item_tfms, batch_tfms=batch_tfms)
         return cls.from_dblock(dblock, path, path=path, **kwargs)
 
     @classmethod

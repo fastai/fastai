@@ -157,13 +157,15 @@ class DataLoader(GetAttr):
     @device.setter
     def device(self, device:int|str|torch.device|None):
         self._device, *_ = torch._C._nn._parse_to(device=device)
-        if hasattr(self, 'after_batch') and hasattr(self.after_batch, 'fs'):
-            for tfm in self.after_batch.fs:
-                # Check that tfm.to is callable as TabularPandas & transforms set tfm.to as an object
-                if hasattr(tfm, 'to') and callable(tfm.to): tfm.to(device)
-                else:
-                    for a in L(getattr(tfm, 'parameters', None)):
-                        if hasattr(getattr(tfm, a), 'to'): setattr(tfm, a, getattr(tfm, a).to(device))
+        for tfm in getattr(self.after_batch, 'fs', ()):
+            # Tabular transforms also use 'to' for the dataset itself.
+            to = getattr(tfm, 'to', None)
+            if callable(to):
+                to(device)
+                continue
+            for name in L(getattr(tfm, 'parameters', None)):
+                param = getattr(tfm, name)
+                if hasattr(param, 'to'): setattr(tfm, name, param.to(device))
 
     @property
     def prebatched(self): return self.bs is None

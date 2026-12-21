@@ -186,15 +186,13 @@ def module_summary(learn, *xb):
     res += "=" * n
     ps = sum(p.numel() for p in params(learn.model) if not isinstance(p, nn.parameter.UninitializedParameter))
     trn_ps = sum(p.numel() for p in trainable_params(learn.model) if not isinstance(p, nn.parameter.UninitializedParameter))
-    j = 0
     infos = [o for o in infos if o is not None] # ParameterModule wrappers may not run in the forward pass
     prev_sz = None
     for typ,np,trn,sz,chnged in infos:
         if sz is None: continue
-        if j == 0:
-            res += f'\n{"":<20} {_print_shapes(sz, bs)[:19]:<20}' # to avoid a double line at the top
-        if not chnged and not prev_sz == sz and j > 0: res += "\n" + "_" * n + "\n" + f'{"":<20} {_print_shapes(sz, bs)[:19]:<20}'
-        j = 1
+        if prev_sz is None or (not chnged and prev_sz != sz):
+            if prev_sz is not None: res += "\n" + "_" * n
+            res += f'\n{"":<20} {_print_shapes(sz, bs)[:19]:<20}'
         res += f"\n{typ:<20} {'':<20} {np:<10} {str(trn):<10}"
         prev_sz = sz
     res += "\n" + "_" * n + "\n"
@@ -239,19 +237,12 @@ class ActivationStats(HookCallback):
     
     def hook_multi_ouput(self,o_tuple):
         "For outputs of RNN which are [nested] tuples of tensors"
-        res = []
-        for o in self._flatten_tuple(o_tuple):
-            if not(isinstance(o, Tensor)): continue
-            res.append(self.hook(None, None, o))
-        return res
+        return [self.hook(None, None, o) for o in self._flatten_tuple(o_tuple) if isinstance(o, Tensor)]
 
     def _flatten_tuple(self, o_tuple):
-        "Recursively flatten a [nested] tuple"
-        res = []
-        for it in o_tuple:
-            if isinstance(it, tuple): res += self._flatten_tuple(it)
-            else: res += [it]
-        return tuple(res)
+        for o in o_tuple:
+            if isinstance(o, tuple): yield from self._flatten_tuple(o)
+            else: yield o
 
     def after_batch(self):
         "Take the stored results and puts it in `self.stats`"

@@ -25,10 +25,9 @@ from torchvision.transforms.functional import pad as tvpad
 # %% #d5a5551d
 class RandTransform(DisplayedTransform):
     "A transform that before_call its state at each `__call__`"
-    do,nm,supports,split_idx = True,None,[],0
+    do,supports,split_idx = True,[],0
     def __init__(self, 
         p:float=1., # Probability of applying Transform
-        nm:str=None,
         before_call:Callable=None, # Optional batchwise preprocessing function
         **kwargs
     ):
@@ -274,6 +273,18 @@ class Resize(RandTransform):
             resize_mode=self.mode_mask if isinstance(x,PILMask) else self.mode, resize_to=self.size)
 
 # %% #c85221db
+def _random_crop_size(tfm, w, h):
+    for _ in range(10):
+        area = random.uniform(tfm.min_scale, tfm.max_scale) * w * h
+        ratio = math.exp(random.uniform(math.log(tfm.ratio[0]), math.log(tfm.ratio[1])))
+        nw,nh = round(math.sqrt(area*ratio)), round(math.sqrt(area/ratio))
+        if nw<=w and nh<=h: return nw,nh
+
+def _center_crop_size(w, h, ratio):
+    if w/h < ratio[0]: return w, int(w/ratio[0])
+    if w/h > ratio[1]: return int(h*ratio[1]), h
+    return w,h
+
 @delegates()
 class RandomResizedCrop(RandTransform):
     "Picks a random scaled crop of an image and resize it to `size`"
@@ -303,19 +314,12 @@ class RandomResizedCrop(RandTransform):
             self.tl,self.cp_size = (0,0),self.orig_sz
             return
         self.final_size = self.size
-        for attempt in range(10):
-            area = random.uniform(self.min_scale, self.max_scale) * w * h
-            ratio = math.exp(random.uniform(math.log(self.ratio[0]), math.log(self.ratio[1])))
-            nw = int(round(math.sqrt(area * ratio)))
-            nh = int(round(math.sqrt(area / ratio)))
-            if nw <= w and nh <= h:
-                self.cp_size = (nw,nh)
-                self.tl = random.randint(0,w-nw), random.randint(0,h - nh)
-                return
-        if   w/h < self.ratio[0]: self.cp_size = (w, int(w/self.ratio[0]))
-        elif w/h > self.ratio[1]: self.cp_size = (int(h*self.ratio[1]), h)
-        else:                     self.cp_size = (w, h)
-        self.tl = ((w-self.cp_size[0])//2, (h-self.cp_size[1])//2)
+        if size := _random_crop_size(self, w, h):
+            nw,nh = self.cp_size = size
+            self.tl = random.randint(0,w-nw), random.randint(0,h-nh)
+        else:
+            nw,nh = self.cp_size = _center_crop_size(w, h, self.ratio)
+            self.tl = (w-nw)//2, (h-nh)//2
 
     def encodes(self, x:Image.Image|TensorBBox|TensorPoint):
         res = x.crop_pad(self.cp_size, self.tl, orig_sz=self.orig_sz,
@@ -519,21 +523,15 @@ class RandomResizedCropGPU(RandTransform):
     def before_call(self, b, split_idx):
         self.do = True
         h,w = fastuple((b[0] if isinstance(b, tuple) else b).shape[-2:])
-        for attempt in range(10):
-            if split_idx: break
-            area = random.uniform(self.min_scale,self.max_scale) * w * h
-            ratio = math.exp(random.uniform(math.log(self.ratio[0]), math.log(self.ratio[1])))
-            nw = int(round(math.sqrt(area * ratio)))
-            nh = int(round(math.sqrt(area / ratio)))
-            if nw <= w and nh <= h:
-                self.cp_size = (nh,nw)
-                self.tl = random.randint(0,h - nh),random.randint(0,w-nw)
-                return
-        if   w/h < self.ratio[0]: self.cp_size = (int(w/self.ratio[0]), w)
-        elif w/h > self.ratio[1]: self.cp_size = (h, int(h*self.ratio[1]))
-        else:                     self.cp_size = (h, w)
-        if split_idx: self.cp_size = (int(self.cp_size[0]*self.valid_scale), int(self.cp_size[1]*self.valid_scale))
-        self.tl = ((h-self.cp_size[0])//2,(w-self.cp_size[1])//2)
+        if not split_idx and (size := _random_crop_size(self, w, h)):
+            nw,nh = size
+            self.cp_size = (nh,nw)
+            self.tl = random.randint(0,h-nh), random.randint(0,w-nw)
+        else:
+            nw,nh = _center_crop_size(w, h, self.ratio)
+            if split_idx: nh,nw = int(nh*self.valid_scale), int(nw*self.valid_scale)
+            self.cp_size = (nh,nw)
+            self.tl = (h-nh)//2, (w-nw)//2
 
     def _encode(self, x, mode):
         x = x[...,self.tl[0]:self.tl[0]+self.cp_size[0], self.tl[1]:self.tl[1]+self.cp_size[1]]
@@ -590,8 +588,8 @@ def flip_mat(
                       t0(mask), t1(mask), t0(mask))
 
 # %% #ca49f33a
-def _get_default(x, mode=None, pad_mode=None):
-    if mode is None: mode='bilinear' if isinstance(x, TensorMask) else 'bilinear'
+def _get_default(x, mode, pad_mode):
+    if mode is None: mode = 'bilinear'
     if pad_mode is None: pad_mode=PadMode.Zeros if isinstance(x, (TensorPoint, TensorBBox)) else PadMode.Reflection
     x0 = x[0] if isinstance(x, tuple) else x
     return x0,mode,pad_mode
@@ -644,7 +642,7 @@ class DeterministicFlip(Flip):
         align_corners=True, # PyTorch `F.grid_sample` align_corners
         **kwargs
     ):
-        super().__init__(p=1., draw=DeterministicDraw([0,1]), mode=mode, pad_mode=pad_mode, align_corners=align_corners, **kwargs)
+        super().__init__(p=1., draw=DeterministicDraw([0,1]), size=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners, **kwargs)
 
 # %% #80222ddc
 def dihedral_mat(
@@ -703,7 +701,7 @@ class DeterministicDihedral(Dihedral):
         align_corners=None # PyTorch `F.grid_sample` align_corners
     ):
         "Flip the batch every other call"
-        super().__init__(p=1., draw=DeterministicDraw(list(range(8))), pad_mode=pad_mode, align_corners=align_corners)
+        super().__init__(p=1., draw=DeterministicDraw(list(range(8))), size=size, mode=mode, pad_mode=pad_mode, align_corners=align_corners)
 
 # %% #abb5081d
 def rotate_mat(
