@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.1
+
+### Bug Fixes
+
+- Fix Learner.predict on unlabeled tensor batches ([#4228](https://github.com/fastai/fastai/pull/4228)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.0
 
 ### Breaking Changes
