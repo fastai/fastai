@@ -15,7 +15,7 @@ __all__ = ['UNK', 'PAD', 'BOS', 'EOS', 'FLD', 'TK_REP', 'TK_WREP', 'TK_UP', 'TK_
 from ..torch_basics import *
 from ..data.all import *
 from multiprocessing import get_context
-from concurrent.futures import as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # %% #82f8f4b3
 import html
@@ -223,8 +223,8 @@ def tokenize_files(files, path, output_dir, output_names=None, **kwargs):
     return _tokenize_files(_f, files, path, output_dir=output_dir, **kwargs)
 
 # %% #6e2d7f7a
-def _join_texts(df, mark_fields=False):
-    "Join texts in row `idx` of `df`, marking each field with `FLD` if `mark_fields=True`"
+def _join_texts(df, mark_fields):
+    "Join each row of text fields, optionally prefixing each field with `FLD` and its number."
     text_col = (f'{FLD} {1} ' if mark_fields else '' ) + df.iloc[:,0].astype(str)
     for i in range(1,len(df.columns)):
         text_col += (f' {FLD} {i+1} ' if mark_fields else ' ') + df.iloc[:,i].astype(str)
@@ -234,9 +234,7 @@ def _join_texts(df, mark_fields=False):
 def tokenize_texts(texts, n_workers=defaults.cpus, rules=None, tok=None):
     "Tokenize `texts` in parallel using `n_workers`"
     rules = L(ifnone(rules, defaults.text_proc_rules.copy()))
-    outputs = L(parallel_tokenize(texts, tok=tok, rules=rules, n_workers=n_workers)
-               ).sorted().itemgot(1)
-    return outputs
+    return L(parallel_tokenize(texts, tok=tok, rules=rules, n_workers=n_workers)).sorted().itemgot(1)
 
 # %% #0be3f7d9
 def tokenize_df(df, text_cols, n_workers=defaults.cpus, rules=None, mark_fields=None,
@@ -245,10 +243,8 @@ def tokenize_df(df, text_cols, n_workers=defaults.cpus, rules=None, mark_fields=
     text_cols = [df.columns[c] if isinstance(c, int) else c for c in L(text_cols)]
     #mark_fields defaults to False if there is one column of texts, True if there are multiple
     if mark_fields is None: mark_fields = len(text_cols)>1
-    rules = L(ifnone(rules, defaults.text_proc_rules.copy()))
     texts = _join_texts(df[text_cols], mark_fields=mark_fields)
-    outputs = L(parallel_tokenize(texts, tok, rules, n_workers=n_workers)
-               ).sorted().itemgot(1)
+    outputs = tokenize_texts(texts, n_workers=n_workers, rules=rules, tok=tok)
 
     other_cols = df.columns[~df.columns.isin(text_cols)]
     res = df[other_cols].copy()

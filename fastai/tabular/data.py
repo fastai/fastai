@@ -47,7 +47,7 @@ class TabularDataLoaders(DataLoaders):
     @delegates(TabDataLoader.__init__)
     def test_dl(self, 
         test_items, # Items to create new test `TabDataLoader` formatted the same as the training data
-        rm_type_tfms=None, # Number of `Transform`s to be removed from `procs`
+        rm_type_tfms=None, # Deprecated; ignored (kept for `DataLoaders.test_dl` compatibility)
         process:bool=True, # Apply validation `TabularProc`s to `test_items` immediately
         inplace:bool=False, # Keep separate copy of original `test_items` in memory if `False`
         **kwargs
