@@ -1,3 +1,5 @@
+<p align="right"><b>English</b> · <a href="https://github.com/fastai/fastai/blob/main/README.zh.md">简体中文</a></p>
+
 # Welcome to fastai
 
 fastai simplifies training fast and accurate neural nets using modern best practices
