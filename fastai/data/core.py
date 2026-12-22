@@ -267,19 +267,6 @@ class DataLoaders(GetAttr):
         kwargs = [{k: v[i] for k,v in kwargs.items()} for i in range_of(ds)]
         return cls(*[dl_type(d, bs=bs, **k) for d,k in zip(ds, kwargs)], path=path, device=device)
 
-    @classmethod
-    def from_dblock(cls, 
-        dblock, # `DataBlock` object
-        source, # Source of data. Can be `Path` to files
-        path:str|Path='.', # Path to put in `DataLoaders`
-        bs:int=64, # Size of batch
-        val_bs:int=None, # Size of batch for validation `DataLoader`
-        shuffle:bool=True, # Whether to shuffle data
-        device=None, # Device to put `DataLoaders`
-        **kwargs
-    ):
-        return dblock.dataloaders(source, path=path, bs=bs, val_bs=val_bs, shuffle=shuffle, device=device, **kwargs)
-
     _docs=dict(__getitem__="Retrieve `DataLoader` at `i` (`0` is training, `1` is validation)",
                train="Training `DataLoader`",
                valid="Validation `DataLoader`",
@@ -289,8 +276,7 @@ class DataLoaders(GetAttr):
                add_tfms="Add `tfms` to `loaders` for `event",
                cuda="Use accelerator if available",
                cpu="Use the cpu",
-               new_empty="Create a new empty version of `self` with the same transforms",
-               from_dblock="Create a dataloaders from a given `dblock`")
+               new_empty="Create a new empty version of `self` with the same transforms")
 
 # %% #90bd756b
 class FilteredBase:
@@ -327,7 +313,7 @@ class FilteredBase:
         if dl_kwargs is None: dl_kwargs = [{}] * self.n_subsets
         if dl_type is None: dl_type = self._dl_type
         if drop_last is None: drop_last = shuffle
-        val_kwargs={k[4:]:v for k,v in kwargs.items() if k.startswith('val_')}
+        val_kwargs = {k[4:]:kwargs.pop(k) for k in list(kwargs) if k.startswith('val_')}
         def_kwargs = {'bs':bs,'shuffle':shuffle,'drop_last':drop_last,'n':n,'device':device}
         dl = dl_type(self.subset(0), **merge(kwargs,def_kwargs, dl_kwargs[0]))
         def_kwargs = {'bs':bs if val_bs is None else val_bs,'shuffle':val_shuffle,'n':None,'drop_last':False}

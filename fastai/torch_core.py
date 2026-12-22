@@ -15,9 +15,8 @@ __all__ = ['norm_types', 'setup_cuda', 'subplots', 'show_image', 'show_titled_im
            'np_func', 'Module', 'get_model', 'one_hot', 'one_hot_decode', 'params', 'trainable_params',
            'norm_bias_params', 'batch_to_samples', 'logit', 'num_distrib', 'rank_distrib', 'distrib_barrier',
            'base_doc', 'doc', 'nested_reorder', 'flatten_check', 'make_cross_image', 'show_image_batch',
-           'requires_grad', 'init_default', 'cond_init', 'apply_leaf', 'apply_init', 'script_use_ctx',
-           'script_save_ctx', 'script_fwd', 'script_bwd', 'grad_module', 'ismin_torch', 'notmax_torch', 'progress_bar',
-           'master_bar']
+           'requires_grad', 'init_default', 'cond_init', 'apply_leaf', 'apply_init', 'grad_module', 'ismin_torch',
+           'notmax_torch', 'progress_bar', 'master_bar']
 
 # %% #a5f202c7
 from .imports import *
@@ -763,15 +762,18 @@ def base_doc(elt):
     "Print a base documentation of `elt`"
     name = getattr(elt, '__qualname__', getattr(elt, '__name__', ''))
     print(f'{name}{inspect.signature(elt)}\n{inspect.getdoc(elt)}\n')
-    print('To get a prettier result with hyperlinks to source code and documentation, install nbdev: pip install nbdev')
+    print('To get a prettier result with hyperlinks to source code and documentation, install fastship: pip install fastship')
 
 # %% #3c35ba6c
 def doc(elt):
-    "Try to use doc form nbdev and fall back to `base_doc`"
+    "Try to use `show_doc` from `fastship` and fall back to `base_doc`"
     try:
-        from nbdev.showdoc import doc
-        doc(elt)
-    except: base_doc(elt)
+        from IPython.display import display
+        from fastship.showdoc import show_doc
+        res = show_doc(elt)
+        if res is not None: return display(res)
+    except: pass
+    base_doc(elt)
 
 # %% #c2a57272
 def nested_reorder(t, idxs):
@@ -840,38 +842,6 @@ def apply_leaf(m, f):
 def apply_init(m, func=nn.init.kaiming_normal_):
     "Initialize all non-batchnorm layers of `m` with `func`."
     apply_leaf(m, partial(cond_init, func=func))
-
-# %% #26b6915c
-def script_use_ctx(f):
-    "Decorator: create jit script and pass everything in `ctx.saved_variables to `f`, after `*args`"
-    sf = torch.jit.script(f)
-    def _f(ctx, *args, **kwargs): return sf(*args, *ctx.saved_variables, **kwargs)
-    return update_wrapper(_f,f)
-
-# %% #0c96ea49
-def script_save_ctx(static, *argidx):
-    "Decorator: create jit script and save args with indices `argidx` using `ctx.save_for_backward`"
-    def _dec(f):
-        sf = torch.jit.script(f)
-        def _f(ctx, *args, **kwargs):
-            if argidx:
-                save = [args[o] for o in argidx]
-                ctx.save_for_backward(*save)
-            if not argidx: args = [ctx]+args
-            return sf(*args, **kwargs)
-        if static: _f = staticmethod(_f)
-        return update_wrapper(_f,f)
-    return _dec
-
-# %% #65f5e777
-def script_fwd(*argidx):
-    "Decorator: create static jit script and save args with indices `argidx` using `ctx.save_for_backward`"
-    return script_save_ctx(True, *argidx)
-
-# %% #773195ea
-def script_bwd(f):
-    "Decorator: create static jit script and pass everything in `ctx.saved_variables to `f`, after `*args`"
-    return staticmethod(script_use_ctx(f))
 
 # %% #d28daf91
 def grad_module(cls):

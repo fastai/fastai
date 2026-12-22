@@ -29,9 +29,7 @@ def _is_pool_type(l): return re.search(r'Pool[123]d$', l.__class__.__name__)
 def has_pool_type(m):
     "Return `True` if `m` is a pooling layer or has one in its children"
     if _is_pool_type(m): return True
-    for l in m.children():
-        if has_pool_type(l): return True
-    return False
+    return any(has_pool_type(child) for child in m.children())
 
 # %% #a2127729
 def _get_first_layer(m):
@@ -163,9 +161,7 @@ def add_head(body, nf, n_out, init=nn.init.kaiming_normal_, head=None, concat_po
     return model
 
 # %% #7b377fec
-def create_vision_model(arch, n_out, pretrained=True, weights=None, cut=None, n_in=3, init=nn.init.kaiming_normal_, custom_head=None,
-                        concat_pool=True, pool=True, lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None):
-    "Create custom vision architecture"
+def _create_vision_body(arch, pretrained, weights, n_in, cut):
     meta = model_meta.get(arch, _default_meta)
     if parse(torchvision.__version__) >= parse('0.13') and 'weights' in meta:
         if weights is not None and not pretrained:
@@ -173,16 +169,21 @@ def create_vision_model(arch, n_out, pretrained=True, weights=None, cut=None, n_
         model = arch(weights=meta['weights'] if (weights is None and pretrained) else weights)
     else:
         model = arch(pretrained=pretrained)
-    body = create_body(model, n_in, pretrained, ifnone(cut, meta['cut']))
+    return create_body(model, n_in, pretrained, ifnone(cut, meta['cut']))
+
+def create_vision_model(arch, n_out, pretrained=True, weights=None, cut=None, n_in=3, init=nn.init.kaiming_normal_, custom_head=None,
+                        concat_pool=True, pool=True, lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None):
+    "Create custom vision architecture"
+    body = _create_vision_body(arch, pretrained, weights, n_in, cut)
     nf = num_features_model(nn.Sequential(*body.children())) if custom_head is None else None
     return add_head(body, nf, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=pool,
                     lin_ftrs=lin_ftrs, ps=ps, first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range)
 
 # %% #be5c9b18
 class TimmBody(nn.Module):
-    def __init__(self, model, pretrained:bool=True, cut=None, n_in:int=3):
+    def __init__(self, model, cut=None):
         super().__init__()
-        self.needs_pool = model.default_cfg.get('pool_size', None) is not None
+        self.needs_pool = cut is None and model.default_cfg.get('pool_size') is not None
         self.model = model if cut is None else cut_model(model, cut)
     
     def forward(self,x): return self.model.forward_features(x) if self.needs_pool else self.model(x)
@@ -192,105 +193,63 @@ def create_timm_model(arch, n_out, cut=None, pretrained=True, n_in=3, init=nn.in
                      concat_pool=True, pool=True, lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None, **kwargs):
     "Create custom architecture using `arch`, `n_in` and `n_out` from the `timm` library"
     model = timm.create_model(arch, pretrained=pretrained, num_classes=0, in_chans=n_in, **kwargs)
-    body = TimmBody(model, pretrained, None, n_in)
-    nf = body.model.num_features
-    res = add_head(body, nf, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=body.needs_pool,
+    body = TimmBody(model, cut=cut)
+    if cut is None: nf,pool = model.num_features,body.needs_pool
+    else: nf = num_features_model(nn.Sequential(body)) if custom_head is None else None
+    res = add_head(body, nf, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=pool,
                    lin_ftrs=lin_ftrs, ps=ps, first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range)
     return res,model.default_cfg
 
 # %% #0efe32f4
-def _add_norm(dls, meta, pretrained, n_in=3):
-    if not pretrained: return
-    stats = meta.get('stats')
-    if stats is None: return
-    if n_in != len(stats[0]): return
+def _add_norm(dls, stats, n_in=3):
+    if stats is None or n_in!=len(stats[0]): return
     if not dls.after_batch.fs.filter(risinstance(Normalize)):
         dls.add_tfms([Normalize.from_stats(*stats)],'after_batch')
 
-# %% #d52314a8
-def _timm_norm(dls, cfg, pretrained, n_in=3):
-    if not pretrained: return
-    if n_in != len(cfg['mean']): return
-    if not dls.after_batch.fs.filter(risinstance(Normalize)):
-        tfm = Normalize.from_stats(cfg['mean'],cfg['std'])
-        dls.add_tfms([tfm],'after_batch')
-
 # %% #ed1449cd
-@delegates(create_vision_model)
-def vision_learner(dls, arch, normalize=True, n_out=None, pretrained=True, weights=None,
-        # learner args
-        loss_func=None, opt_func=Adam, lr=defaults.lr, splitter=None, cbs=None, metrics=None, path=None,
-        model_dir='models', wd=None, wd_bn_bias=False, train_bn=True, moms=(0.95,0.85,0.95),
-        # model & head args
-        cut=None, init=nn.init.kaiming_normal_, custom_head=None, concat_pool=True, pool=True,
-        lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None, **kwargs):
-    "Build a vision learner from `dls` and `arch`"
-    if n_out is None: n_out = get_c(dls)
-    assert n_out, "`n_out` is not defined, and could not be inferred from data, set `dls.c` or pass `n_out`"
+def _vision_learner(dls, arch, normalize, n_out, pretrained, weights, splitter, kwargs, unet=False):
+    n_out = get_n_out(dls, n_out)
     meta = model_meta.get(arch, _default_meta)
-    model_args = dict(init=init, custom_head=custom_head, concat_pool=concat_pool, pool=pool, lin_ftrs=lin_ftrs, ps=ps,
-                      first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range, **kwargs)
-    n_in = kwargs['n_in'] if 'n_in' in kwargs else 3
-    if isinstance(arch, str):
-        model,cfg = create_timm_model(arch, n_out, default_split, pretrained, **model_args)
-        if normalize: _timm_norm(dls, cfg, pretrained, n_in)
+    params = inspect.signature(Learner).parameters
+    learn_args,model_args = partition_dict(kwargs, lambda k,v: k in params)
+    cfg = None
+    if unet:
+        img_size = dls.one_batch()[0].shape[-2:]
+        model = create_unet_model(arch, n_out, img_size, pretrained=pretrained, weights=weights, **model_args)
+    elif isinstance(arch, str):
+        model,cfg = create_timm_model(arch, n_out, pretrained=pretrained, **model_args)
     else:
-        if normalize: _add_norm(dls, meta, pretrained, n_in)
         model = create_vision_model(arch, n_out, pretrained=pretrained, weights=weights, **model_args)
-
-    splitter = ifnone(splitter, meta['split'])
-    learn = Learner(dls=dls, model=model, loss_func=loss_func, opt_func=opt_func, lr=lr, splitter=splitter, cbs=cbs,
-                   metrics=metrics, path=path, model_dir=model_dir, wd=wd, wd_bn_bias=wd_bn_bias, train_bn=train_bn, moms=moms)
+    if normalize and pretrained:
+        stats = (cfg['mean'],cfg['std']) if cfg is not None else meta.get('stats')
+        _add_norm(dls, stats, model_args.get('n_in', 3))
+    learn = Learner(dls, model, splitter=ifnone(splitter, meta['split']), **learn_args)
     if pretrained: learn.freeze()
-    # keep track of args for loggers
-    store_attr('arch,normalize,n_out,pretrained', self=learn, **kwargs)
+    store_attr('arch,normalize,n_out,pretrained', self=learn, **model_args)
     return learn
+
+@delegates(create_vision_model)
+@delegates(Learner.__init__, keep=True)
+def vision_learner(dls, arch, normalize=True, n_out=None, pretrained=True, weights=None, *, splitter=None, **kwargs):
+    "Build a vision learner from `dls` and `arch`"
+    return _vision_learner(dls, arch, normalize, n_out, pretrained, weights, splitter, kwargs)
 
 # %% #3b4334ad
 @delegates(models.unet.DynamicUnet.__init__)
 def create_unet_model(arch, n_out, img_size, pretrained=True, weights=None, cut=None, n_in=3, **kwargs):
     "Create custom unet architecture"
-    meta = model_meta.get(arch, _default_meta)
-    if parse(torchvision.__version__) >= parse('0.13') and 'weights' in meta:
-        if weights is not None and not pretrained:
-            warn(f'{pretrained=} but `weights` are set {weights=}. To randomly initialize set `pretrained=False` & `weights=None`')
-        model = arch(weights=meta['weights'] if (weights is None and pretrained) else weights)
-    else:
-        model = arch(pretrained=pretrained)
-    body = create_body(model, n_in, pretrained, ifnone(cut, meta['cut']))
-    model = models.unet.DynamicUnet(body, n_out, img_size, **kwargs)
-    return model
+    body = _create_vision_body(arch, pretrained, weights, n_in, cut)
+    return models.unet.DynamicUnet(body, n_out, img_size, **kwargs)
 
 # %% #4f8400fd
 @delegates(create_unet_model)
-def unet_learner(dls, arch, normalize=True, n_out=None, pretrained=True, weights=None, config=None,
-                 # learner args
-                 loss_func=None, opt_func=Adam, lr=defaults.lr, splitter=None, cbs=None, metrics=None, path=None,
-                 model_dir='models', wd=None, wd_bn_bias=False, train_bn=True, moms=(0.95,0.85,0.95), **kwargs):
-    "Build a unet learner from `dls` and `arch`"
-
+@delegates(Learner.__init__, keep=True)
+def unet_learner(dls, arch, normalize=True, n_out=None, pretrained=True, weights=None, config=None, *, splitter=None, **kwargs):
+    "Build a U-Net learner from `dls` and `arch`"
     if config:
         warnings.warn('config param is deprecated. Pass your args directly to unet_learner.')
         kwargs = {**config, **kwargs}
-
-    meta = model_meta.get(arch, _default_meta)
-    n_in = kwargs['n_in'] if 'n_in' in kwargs else 3
-    if normalize: _add_norm(dls, meta, pretrained, n_in)
-
-    n_out = ifnone(n_out, get_c(dls))
-    assert n_out, "`n_out` is not defined, and could not be inferred from data, set `dls.c` or pass `n_out`"
-    img_size = dls.one_batch()[0].shape[-2:]
-    assert img_size, "image size could not be inferred from data"
-    model = create_unet_model(arch, n_out, img_size, pretrained=pretrained, weights=weights, **kwargs)
-
-    splitter = ifnone(splitter, meta['split'])
-    learn = Learner(dls=dls, model=model, loss_func=loss_func, opt_func=opt_func, lr=lr, splitter=splitter, cbs=cbs,
-                   metrics=metrics, path=path, model_dir=model_dir, wd=wd, wd_bn_bias=wd_bn_bias, train_bn=train_bn,
-                   moms=moms)
-    if pretrained: learn.freeze()
-    # keep track of args for loggers
-    store_attr('arch,normalize,n_out,pretrained', self=learn, **kwargs)
-    return learn
+    return _vision_learner(dls, arch, normalize, n_out, pretrained, weights, splitter, kwargs, unet=True)
 
 # %% #1e0a4bf4
 def create_cnn_model(*args, **kwargs):
@@ -314,12 +273,9 @@ def show_results(x:TensorImage, y, samples, outs, ctxs=None, max_n=10, nrows=Non
 # %% #fc1a43d0
 @dispatch
 def show_results(x:TensorImage, y:TensorCategory, samples, outs, ctxs=None, max_n=10, nrows=None, ncols=None, figsize=None, **kwargs):
-    if ctxs is None: ctxs = get_grid(min(len(samples), max_n), nrows=nrows, ncols=ncols, figsize=figsize)
-    for i in range(2):
-        ctxs = [b.show(ctx=c, **kwargs) for b,c,_ in zip(samples.itemgot(i),ctxs,range(max_n))]
-    ctxs = [r.show(ctx=c, color='green' if b==r else 'red', **kwargs)
-            for b,r,c,_ in zip(samples.itemgot(1),outs.itemgot(0),ctxs,range(max_n))]
-    return ctxs
+    ctxs = show_batch(x, y, samples, ctxs=ctxs, max_n=max_n, nrows=nrows, ncols=ncols, figsize=figsize, **kwargs)
+    return [r.show(ctx=c, color='green' if b==r else 'red', **kwargs)
+            for b,r,c in zip(samples.itemgot(1),outs.itemgot(0),ctxs)]
 
 # %% #e991cc1b
 @dispatch

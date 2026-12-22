@@ -96,8 +96,7 @@ def optim_metric(f, argname, bounds, tol=0.01, do_neg=True, get_x=False):
             kwargs = {argname:x}
             res = f(preds, targs, **kwargs)
             return -res if do_neg else res
-        optres = scipy.optimize.minimize_scalar(minfunc, bounds=bounds, method='bounded',
-                                                options={'xatol':0.01})
+        optres = scipy.optimize.minimize_scalar(minfunc, bounds=bounds, method='bounded', options={'xatol':tol})
         fun = -optres.fun if do_neg else optres.fun
         return (fun,optres.x) if get_x else fun
     _f.__name__ = f'opt_{f.__name__}'
@@ -207,73 +206,58 @@ def accuracy_multi(inp, targ, thresh=0.5, sigmoid=True):
     return ((inp>thresh)==targ.bool()).float().mean()
 
 # %% #ace29aed
+def _skm_multi(func, sigmoid, **kwargs):
+    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
+    return skm_to_fastai(func, is_class=False, activation=activation, flatten=False, **kwargs)
+
 def APScoreMulti(sigmoid=True, average='macro', pos_label=1, sample_weight=None):
     "Average Precision for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.average_precision_score, is_class=False, activation=activation, flatten=False,
-                         average=average, pos_label=pos_label, sample_weight=sample_weight)
+    return _skm_multi(skm.average_precision_score, sigmoid, average=average, pos_label=pos_label, sample_weight=sample_weight)
 
 # %% #f76dd94d
 def BrierScoreMulti(thresh=0.5, sigmoid=True, sample_weight=None, pos_label=None):
     "Brier score for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.brier_score_loss, thresh=thresh, activation=activation, flatten=False,
-                         sample_weight=sample_weight, pos_label=pos_label)
+    return _skm_multi(skm.brier_score_loss, sigmoid, thresh=thresh, sample_weight=sample_weight, pos_label=pos_label)
 
 # %% #a8692849
 def F1ScoreMulti(thresh=0.5, sigmoid=True, labels=None, pos_label=1, average='macro', sample_weight=None):
     "F1 score for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.f1_score, thresh=thresh, activation=activation, flatten=False,
-                         labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
+    return _skm_multi(skm.f1_score, sigmoid, thresh=thresh, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
 
 # %% #bdc0e6c6
 def FBetaMulti(beta, thresh=0.5, sigmoid=True, labels=None, pos_label=1, average='macro', sample_weight=None):
     "FBeta score with `beta` for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.fbeta_score, thresh=thresh, activation=activation, flatten=False,
-                beta=beta, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
+    return _skm_multi(skm.fbeta_score, sigmoid, thresh=thresh, beta=beta, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
 
 # %% #48f40d30
-def HammingLossMulti(thresh=0.5, sigmoid=True, labels=None, sample_weight=None):
+def HammingLossMulti(thresh=0.5, sigmoid=True, sample_weight=None):
     "Hamming loss for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.hamming_loss, thresh=thresh, activation=activation, flatten=False,
-                         sample_weight=sample_weight)
+    return _skm_multi(skm.hamming_loss, sigmoid, thresh=thresh, sample_weight=sample_weight)
 
 # %% #7159ed53
 def JaccardMulti(thresh=0.5, sigmoid=True, labels=None, pos_label=1, average='macro', sample_weight=None):
     "Jaccard score for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.jaccard_score, thresh=thresh, activation=activation, flatten=False,
-                         labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
+    return _skm_multi(skm.jaccard_score, sigmoid, thresh=thresh, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
 
 # %% #758230ad
 def MatthewsCorrCoefMulti(thresh=0.5, sigmoid=True, sample_weight=None):
     "Matthews correlation coefficient for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.matthews_corrcoef, thresh=thresh, activation=activation, flatten=False, sample_weight=sample_weight)
+    return _skm_multi(skm.matthews_corrcoef, sigmoid, thresh=thresh, sample_weight=sample_weight)
 
 # %% #e04843a0
 def PrecisionMulti(thresh=0.5, sigmoid=True, labels=None, pos_label=1, average='macro', sample_weight=None):
     "Precision for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.precision_score, thresh=thresh, activation=activation, flatten=False,
-                         labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
+    return _skm_multi(skm.precision_score, sigmoid, thresh=thresh, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
 
 # %% #c22d5e7e
 def RecallMulti(thresh=0.5, sigmoid=True, labels=None, pos_label=1, average='macro', sample_weight=None):
     "Recall for multi-label classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.recall_score, thresh=thresh, activation=activation, flatten=False,
-                         labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
+    return _skm_multi(skm.recall_score, sigmoid, thresh=thresh, labels=labels, pos_label=pos_label, average=average, sample_weight=sample_weight)
 
 # %% #0b0270a9
 def RocAucMulti(sigmoid=True, average='macro', sample_weight=None, max_fpr=None):
     "Area Under the Receiver Operating Characteristic Curve for multi-label binary classification problems"
-    activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(skm.roc_auc_score, is_class=False, activation=activation, flatten=False,
-                         average=average, sample_weight=sample_weight, max_fpr=max_fpr)
+    return _skm_multi(skm.roc_auc_score, sigmoid, average=average, sample_weight=sample_weight, max_fpr=max_fpr)
 
 # %% #8247fde5
 def mse(inp,targ):
