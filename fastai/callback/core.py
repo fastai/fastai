@@ -148,7 +148,7 @@ class GatherPredsCallback(Callback):
         "Save predictions, targets and potentially losses"
         if not hasattr(self, 'pred'): return
         self._gather(self.pred, self.preds, self.save_preds)
-        if self.yb: self._gather(detuplify(self.yb), self.targets, self.save_targs)
+        if len(self.yb): self._gather(detuplify(self.yb), self.targets, self.save_targs)
         if self.with_loss:
             bs = find_bs(self.yb)
             loss = self.loss if self.loss.numel() == bs else self.loss.view(bs,-1).mean(1)
