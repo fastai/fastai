@@ -70,9 +70,8 @@ def _rm_module(n:str):
 # %% #4e94a8ef
 #For previous versions compatibility, remove for release
 def clean_raw_keys(wgts:dict):
-    keys = list(wgts.keys())
+    keys = list(wgts)
     for k in keys:
-        t = k.split('.module')
         if f'{_rm_module(k)}_raw' in keys: del wgts[k]
     return wgts
 
@@ -167,7 +166,7 @@ class TextLearner(Learner):
         if device is None: device = self.dls.device
         if self.opt is None: self.create_opt()
         file = join_path_file(file, self.path/self.model_dir, ext='.pth')
-        load_model_text(file, self.model, self.opt, device=device, **kwargs)
+        load_model_text(file, self.model, self.opt, with_opt=with_opt, device=device, **kwargs)
         return self
 
 # %% #190b6e63
@@ -219,59 +218,47 @@ class LMLearner(TextLearner):
         return sep.join(decoder(tokens))
 
     @delegates(Learner.get_preds)
-    def get_preds(self, concat_dim=1, **kwargs): return super().get_preds(concat_dim=1, **kwargs)
+    def get_preds(self, concat_dim=1, **kwargs): return super().get_preds(concat_dim=concat_dim, **kwargs)
 
 # %% #a6f202d7
 from .models.core import _model_meta
 
 # %% #7c6f0fe3
-def _get_text_vocab(dls):
-    vocab = dls.vocab
-    if isinstance(vocab, L): vocab = vocab[0]
-    return vocab
+def _pretrained_files(meta, backwards):
+    url = 'url_bwd' if backwards else 'url'
+    if url not in meta:
+        warn("There are no pretrained weights for that architecture yet!")
+        return
+    model_path = untar_data(meta[url], c_key='model')
+    try: return [list(model_path.glob(f'*.{ext}'))[0] for ext in ['pth', 'pkl']]
+    except IndexError:
+        print(f'The model in {model_path} is incomplete, download again')
+        raise
 
 # %% #027b01b6
-@delegates(Learner.__init__)
+@delegates(LMLearner.__init__, but='loss_func,splitter')
 def language_model_learner(dls, arch, config=None, drop_mult=1., backwards=False, pretrained=True, pretrained_fnames=None, **kwargs):
     "Create a `Learner` with a language model from `dls` and `arch`."
     vocab = _get_text_vocab(dls)
     model = get_language_model(arch, len(vocab), config=config, drop_mult=drop_mult)
     meta = _model_meta[arch]
     learn = LMLearner(dls, model, loss_func=CrossEntropyLossFlat(), splitter=meta['split_lm'], **kwargs)
-    url = 'url_bwd' if backwards else 'url'
-    if pretrained or pretrained_fnames:
-        if pretrained_fnames is not None:
-            fnames = [learn.path/learn.model_dir/f'{fn}.{ext}' for fn,ext in zip(pretrained_fnames, ['pth', 'pkl'])]
-        else:
-            if url not in meta:
-                warn("There are no pretrained weights for that architecture yet!")
-                return learn
-            model_path = untar_data(meta[url] , c_key='model')
-            try: fnames = [list(model_path.glob(f'*.{ext}'))[0] for ext in ['pth', 'pkl']]
-            except IndexError: print(f'The model in {model_path} is incomplete, download again'); raise
-        learn = learn.load_pretrained(*fnames)
-    return learn
+    if not (pretrained or pretrained_fnames): return learn
+    if pretrained_fnames is None: fnames = _pretrained_files(meta, backwards)
+    else: fnames = [learn.path/learn.model_dir/f'{fn}.{ext}' for fn,ext in zip(pretrained_fnames, ['pth', 'pkl'])]
+    return learn if fnames is None else learn.load_pretrained(*fnames)
 
 # %% #e74c3805
-@delegates(Learner.__init__)
+@delegates(TextLearner.__init__, but='splitter')
 def text_classifier_learner(dls, arch, seq_len=72, config=None, backwards=False, pretrained=True, drop_mult=0.5, n_out=None,
                             lin_ftrs=None, ps=None, max_len=72*20, y_range=None, **kwargs):
     "Create a `Learner` with a text classifier from `dls` and `arch`."
     vocab = _get_text_vocab(dls)
-    if n_out is None: n_out = get_c(dls)
-    assert n_out, "`n_out` is not defined, and could not be inferred from data, set `dls.c` or pass `n_out`"
-    model = get_text_classifier(arch, len(vocab), n_out, seq_len=seq_len, config=config, y_range=y_range,
+    model = get_text_classifier(arch, len(vocab), get_n_out(dls,n_out), seq_len=seq_len, config=config, y_range=y_range,
                                 drop_mult=drop_mult, lin_ftrs=lin_ftrs, ps=ps, max_len=max_len)
     meta = _model_meta[arch]
     learn = TextLearner(dls, model, splitter=meta['split_clas'], **kwargs)
-    url = 'url_bwd' if backwards else 'url'
-    if pretrained:
-        if url not in meta:
-            warn("There are no pretrained weights for that architecture yet!")
-            return learn
-        model_path = untar_data(meta[url], c_key='model')
-        try: fnames = [list(model_path.glob(f'*.{ext}'))[0] for ext in ['pth', 'pkl']]
-        except IndexError: print(f'The model in {model_path} is incomplete, download again'); raise
+    if pretrained and (fnames := _pretrained_files(meta, backwards)):
         learn = learn.load_pretrained(*fnames, model=learn.model[0])
         learn.freeze()
     return learn

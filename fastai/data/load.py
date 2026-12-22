@@ -29,8 +29,11 @@ class _FakeLoader:
     dataset_kind = _dataset_kind = _DatasetKind.Iterable
 
     def __init__(self, d, pin_memory, num_workers, timeout, persistent_workers,pin_memory_device):
-        self.dataset,self.default,self.worker_init_fn,self.pin_memory_device = self,d,_wif,pin_memory_device
-        store_attr('d,pin_memory,num_workers,timeout,persistent_workers,pin_memory_device')
+        self.dataset,self.default,self.worker_init_fn = self,d,_wif
+        store_attr()
+
+    def worker_kwargs(self):
+        return attrdict(self, 'num_workers', 'pin_memory', 'timeout', 'persistent_workers', 'pin_memory_device')
 
     def __iter__(self): return iter(self.d.create_batches(self.d.sample()))
 
@@ -143,8 +146,7 @@ class DataLoader(GetAttr):
     def new(self, dataset=None, cls=None, **kwargs):
         if dataset is None: dataset = self.dataset
         if cls is None: cls = type(self)
-        cur_kwargs = dict(dataset=dataset, num_workers=self.fake_l.num_workers, pin_memory=self.pin_memory, timeout=self.timeout,
-                          bs=self.bs, shuffle=self.shuffle, drop_last=self.drop_last, indexed=self.indexed, device=self.device)
+        cur_kwargs = dict(dataset=dataset, **self.fake_l.worker_kwargs(), **attrdict(self, 'bs', 'shuffle', 'drop_last', 'indexed', 'device'))
         for n in self._methods:
             o = getattr(self, n)
             if not isinstance(o, MethodType): cur_kwargs[n] = o
@@ -157,13 +159,15 @@ class DataLoader(GetAttr):
     @device.setter
     def device(self, device:int|str|torch.device|None):
         self._device, *_ = torch._C._nn._parse_to(device=device)
-        if hasattr(self, 'after_batch') and hasattr(self.after_batch, 'fs'):
-            for tfm in self.after_batch.fs:
-                # Check that tfm.to is callable as TabularPandas & transforms set tfm.to as an object
-                if hasattr(tfm, 'to') and callable(tfm.to): tfm.to(device)
-                else:
-                    for a in L(getattr(tfm, 'parameters', None)):
-                        if hasattr(getattr(tfm, a), 'to'): setattr(tfm, a, getattr(tfm, a).to(device))
+        for tfm in getattr(self.after_batch, 'fs', ()):
+            # Tabular transforms also use 'to' for the dataset itself.
+            to = getattr(tfm, 'to', None)
+            if callable(to):
+                to(device)
+                continue
+            for name in L(getattr(tfm, 'parameters', None)):
+                param = getattr(tfm, name)
+                if hasattr(param, 'to'): setattr(tfm, name, param.to(device))
 
     @property
     def prebatched(self): return self.bs is None

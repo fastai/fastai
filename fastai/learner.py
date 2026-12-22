@@ -106,11 +106,12 @@ _loop = ['Start Fit', 'before_fit', 'Start Epoch Loop', 'before_epoch', 'Start T
 # %% #b50c27de
 class Learner(GetAttr):
     _default='model'
+    frozen_idx = 0
     def __init__(self,
         dls:DataLoaders, # `DataLoaders` containing fastai or PyTorch `DataLoader`s
         model:Callable, # PyTorch model for training or inference
         loss_func:Callable|None=None, # Loss function. Defaults to `dls` loss
-        opt_func:Optimizer|OptimWrapper=Adam, # Optimization function for training
+        opt_func:Callable|torch.optim.Optimizer=Adam, # Optimizer constructor or built PyTorch optimizer
         lr:float|slice=defaults.lr, # Default learning rate
         splitter:Callable=trainable_params, # Split model into parameter groups. Defaults to one parameter group
         cbs:Callback|MutableSequence|None=None, # `Callback`s to add to `Learner`
@@ -118,7 +119,7 @@ class Learner(GetAttr):
         path:str|Path|None=None, # Parent directory to save, load, and export models. Defaults to `dls` `path`
         model_dir:str|Path='models', # Subdirectory to save and load models
         wd:float|int|None=None, # Default weight decay
-        wd_bn_bias:bool=False, # Apply weight decay to normalization and bias parameters
+        wd_bn_bias:bool=False, # Apply weight decay to normalization parameters and biases (fastai optimizers only)
         train_bn:bool=True, # Train frozen normalization layers
         moms:tuple=(0.95,0.85,0.95), # Default momentum for schedulers
         default_cbs:bool=True # Include default `Callback`s
@@ -127,10 +128,9 @@ class Learner(GetAttr):
         if loss_func is None:
             loss_func = getattr(dls.train_ds, 'loss_func', None)
             assert loss_func is not None, "Could not infer loss function from the data, please pass a loss function."
-        self.dls,self.model = dls,model
-        store_attr(but='dls,model,cbs')
+        store_attr(but='cbs')
         self.training,self.create_mbar,self.logger,self.opt,self.cbs = False,True,print,None,L()
-        if default_cbs: self.add_cbs(L(defaults.callbacks))
+        if default_cbs: self.add_cbs(defaults.callbacks)
         self.add_cbs(cbs)
         self.lock = threading.Lock()
         self("after_create")
@@ -184,21 +184,15 @@ class Learner(GetAttr):
         if not hasattr(event, event_name): raise Exception(f'missing {event_name}')
         for cb in self.cbs.sorted('order'): cb(event_name)
 
-    def _bn_bias_state(self, with_bias): return norm_bias_params(self.model, with_bias).map(self.opt.state)
-
     def create_opt(self):
-        if isinstance(self.opt_func, partial):
-            if 'lr' in self.opt_func.keywords:
-                self.lr = self.opt_func.keywords['lr']
-        if isinstance(self.opt_func, OptimWrapper):
+        if isinstance(self.opt_func, partial) and 'lr' in self.opt_func.keywords:
+            self.lr = self.opt_func.keywords['lr']
+        if isinstance(self.opt_func, torch.optim.Optimizer):
             self.opt = self.opt_func
-            self.opt.clear_state()
-        else:
-            self.opt = self.opt_func(self.splitter(self.model), lr=self.lr)
-        if not self.wd_bn_bias:
-            for p in self._bn_bias_state(True ): p['do_wd'] = False
-        if self.train_bn:
-            for p in self._bn_bias_state(False): p['force_train'] = True
+            clear_opt(self.opt)
+        else: self.opt = create_optimizer(self.opt_func, self.splitter(self.model), self.lr)
+        if not self.wd_bn_bias and not is_torch_opt(self.opt):
+            for p in norm_bias_params(self.model): self.opt.state[p]['do_wd'] = False
 
     def _split(self, b):
         i = getattr(self.dls, 'n_inp', 1 if len(b)==1 else len(b)-1)
@@ -267,8 +261,8 @@ class Learner(GetAttr):
         with self.added_cbs(cbs):
             if reset_opt or not self.opt: self.create_opt()
             if wd is None: wd = self.wd
-            if wd is not None: self.opt.set_hypers(wd=wd)
-            self.opt.set_hypers(lr=self.lr if lr is None else lr)
+            if wd is not None: set_hyper(self.opt, 'wd', wd)
+            set_hyper(self.opt, 'lr', self.lr if lr is None else lr)
             self.n_epoch = n_epoch
             self._with_events(self._do_fit, 'fit', CancelFitException, self._end_cleanup)
 
@@ -574,7 +568,7 @@ class Recorder(Callback):
         mets = self._train_mets if self.training else self._valid_mets
         for met in mets: met.accumulate(self.learn)
         if not self.training: return
-        self.lrs.append(self.opt.hypers[-1]['lr'])
+        self.lrs.append(self.opt.param_groups[-1]['lr'])
         self.losses.append(self.smooth_loss.value)
         self.learn.smooth_loss = self.smooth_loss.value
 
@@ -661,8 +655,9 @@ if CastToTensor not in defaults.callbacks: defaults.callbacks.append(CastToTenso
 @patch
 def freeze_to(self:Learner, n):
     if self.opt is None: self.create_opt()
-    self.opt.freeze_to(n)
-    self.opt.clear_state()
+    train = set(norm_bias_params(self.model, with_bias=False)) if self.train_bn else ()
+    self.frozen_idx = freeze_groups(self.opt, n, train)
+    clear_opt(self.opt)
 
 @patch
 def freeze(self:Learner): self.freeze_to(-1)

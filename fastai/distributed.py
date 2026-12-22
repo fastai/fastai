@@ -12,7 +12,6 @@ from .basics import *
 from .callback.progress import ProgressCallback
 from torch.nn.parallel import DistributedDataParallel, DataParallel
 from .data.load import _FakeLoader,_loaders
-from .optimizer import OptimWrapper
 try: from accelerate import Accelerator
 except ModuleNotFoundError: pass
 
@@ -91,9 +90,7 @@ class DistributedDL(TfmdDL):
         self.bs,self.drop_last,self.dataset,fake,self.num_workers,self.offs,self.pin_memory = \
             attrgetter('bs','drop_last','dataset','fake_l','num_workers','offs','pin_memory')(self.dl)
         if device is None: self.device = self.dl.device
-        self.fake_l = _FakeLoader(self, fake.pin_memory, fake.num_workers, fake.timeout, 
-                                  persistent_workers=fake.persistent_workers, 
-                                  pin_memory_device=fake.pin_memory_device)
+        self.fake_l = _FakeLoader(self, **fake.worker_kwargs())
         
     def _broadcast(self,t,rank):
         "Broadcasts t from rank `rank` to all other ranks. Returns t so t is same for all ranks after call."

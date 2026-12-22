@@ -59,11 +59,10 @@ class DynamicUnet(SequentialEx):
     def __init__(self, encoder, n_out, img_size, blur=False, blur_final=True, self_attention=False,
                  y_range=None, last_cross=True, bottle=False, act_cls=defaults.activation,
                  init=nn.init.kaiming_normal_, norm_type=None, **kwargs):
-        imsize = img_size
-        sizes = model_sizes(encoder, size=imsize)
+        sizes = model_sizes(encoder, size=img_size)
         sz_chg_idxs = list(reversed(_get_sz_change_idxs(sizes)))
         self.sfs = hook_outputs([encoder[i] for i in sz_chg_idxs], detach=False)
-        x = dummy_eval(encoder, imsize).detach()
+        x = dummy_eval(encoder, img_size).detach()
 
         ni = sizes[-1][1]
         middle_conv = nn.Sequential(ConvLayer(ni, ni*2, act_cls=act_cls, norm_type=norm_type, **kwargs),
@@ -82,15 +81,15 @@ class DynamicUnet(SequentialEx):
             x = unet_block(x)
 
         ni = x.shape[1]
-        if imsize != sizes[0][-2:]: layers.append(PixelShuffle_ICNR(ni, act_cls=act_cls, norm_type=norm_type))
+        if img_size != sizes[0][-2:]: layers.append(PixelShuffle_ICNR(ni, act_cls=act_cls, norm_type=norm_type))
         layers.append(ResizeToOrig())
         if last_cross:
             layers.append(MergeLayer(dense=True))
-            ni += in_channels(encoder)
-            layers.append(ResBlock(1, ni, ni//2 if bottle else ni, act_cls=act_cls, norm_type=norm_type, **kwargs))
+            merged = ni + in_channels(encoder)
+            ni = merged//2 if bottle else merged
+            layers.append(ResBlock(1, merged, ni, act_cls=act_cls, norm_type=norm_type, **kwargs))
         layers += [ConvLayer(ni, n_out, ks=1, act_cls=None, norm_type=norm_type, **kwargs)]
         apply_init(nn.Sequential(layers[3], layers[-2]), init)
-        #apply_init(nn.Sequential(layers[2]), init)
         if y_range is not None: layers.append(SigmoidRange(*y_range))
         layers.append(ToTensorBase())
         super().__init__(*layers)

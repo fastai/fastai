@@ -39,14 +39,11 @@ def tabular_learner(
         **kwargs
 ):
     "Get a `Learner` using `dls`, with `metrics`, including a `TabularModel` created using the remaining params."
-    if config is None: config = tabular_config()
+    if config is None: config = {}
+    if y_range is not None: config = dict(config, y_range=y_range)
     if layers is None: layers = [200,100]
-    to = dls.train_ds
-    emb_szs = get_emb_sz(dls.train_ds, {} if emb_szs is None else emb_szs)
-    if n_out is None: n_out = get_c(dls)
-    assert n_out, "`n_out` is not defined, and could not be inferred from data, set `dls.c` or pass `n_out`"
-    if y_range is None and 'y_range' in config: y_range = config.pop('y_range')
-    model = TabularModel(emb_szs, len(dls.cont_names), n_out, layers, y_range=y_range, **config)
+    emb_szs = get_emb_sz(dls.train_ds, emb_szs)
+    model = TabularModel(emb_szs, len(dls.cont_names), get_n_out(dls,n_out), layers, **config)
     return TabularLearner(dls, model, **kwargs)
 
 # %% #e853caa0
