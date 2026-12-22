@@ -18,7 +18,7 @@ class TabularCollab(TabularPandas):
 # %% #61616622
 class CollabDataLoaders(DataLoaders):
     "Base `DataLoaders` for collaborative filtering."
-    @delegates(DataLoaders.from_dblock)
+    @delegates(Tabular.dataloaders)
     @classmethod
     def from_df(cls, ratings, valid_pct=0.2, user_name=None, item_name=None, rating_name=None, seed=None, path='.', **kwargs):
         "Create a `DataLoaders` suitable for collaborative filtering from `ratings`."

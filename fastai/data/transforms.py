@@ -9,8 +9,8 @@ __all__ = ['image_extensions', 'get_files', 'FileGetter', 'get_image_files', 'Im
            'AttrGetter', 'RandomSplitter', 'TrainTestSplitter', 'IndexSplitter', 'EndSplitter', 'GrandparentSplitter',
            'FuncSplitter', 'MaskSplitter', 'FileSplitter', 'ColSplitter', 'RandomSubsetSplitter', 'parent_label',
            'RegexLabeller', 'ColReader', 'CategoryMap', 'Categorize', 'Category', 'MultiCategorize', 'MultiCategory',
-           'OneHotEncode', 'EncodedMultiCategorize', 'RegressionSetup', 'get_c', 'ToTensor', 'IntToFloatTensor',
-           'broadcast_vec', 'Normalize']
+           'OneHotEncode', 'EncodedMultiCategorize', 'RegressionSetup', 'get_c', 'get_n_out', 'ToTensor',
+           'IntToFloatTensor', 'broadcast_vec', 'Normalize']
 
 # %% #d17d629d
 from ..torch_basics import *
@@ -328,12 +328,17 @@ class RegressionSetup(DisplayedTransform):
 
 # %% #b724db30
 def get_c(dls):
-    if getattr(dls, 'c', False): return dls.c
-    if nested_attr(dls, 'train.after_item.c', False): return dls.train.after_item.c
-    if nested_attr(dls, 'train.after_batch.c', False): return dls.train.after_batch.c
+    for attr in 'c','train.after_item.c','train.after_batch.c':
+        if c := nested_attr(dls, attr): return c
     vocab = getattr(dls, 'vocab', [])
     if len(vocab) > 0 and is_listy(vocab[-1]): vocab = vocab[-1]
     return len(vocab)
+
+def get_n_out(dls, n_out=None):
+    "Infer the model's output size from `dls` unless `n_out` is given."
+    if n_out is None: n_out = get_c(dls)
+    assert n_out, "`n_out` is not defined, and could not be inferred from data, set `dls.c` or pass `n_out`"
+    return n_out
 
 # %% #3767ffe5
 class ToTensor(Transform):

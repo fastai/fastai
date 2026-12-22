@@ -129,24 +129,26 @@ class GatherPredsCallback(Callback):
 
     def before_batch(self):
         "If `with_input`, detach batch inputs"
-        if self.with_input: self.inputs.append((self.learn.to_detach(self.xb)))
+        if self.with_input: self.inputs.append(self.learn.to_detach(self.xb))
 
     def before_validate(self):
         "Initialize containers"
-        self.preds,self.targets = [],[]
+        self.preds = [] if self.with_preds else None
+        self.targets = [] if self.with_targs else None
         if self.with_input: self.inputs = []
-        if self.with_loss:  self.losses = []
+        if self.with_loss: self.losses = []
+
+    def _gather(self, value, items, path):
+        if items is None and path is None: return
+        value = self.learn.to_detach(value)
+        if items is not None: items.append(value)
+        if path is not None: torch.save(value, path/str(self.iter), pickle_protocol=self.pickle_protocol)
 
     def after_batch(self):
         "Save predictions, targets and potentially losses"
         if not hasattr(self, 'pred'): return
-        preds,targs = self.learn.to_detach(self.pred),self.learn.to_detach(self.yb)
-        if self.with_preds: self.preds.append(preds)
-        if self.with_targs: self.targets.append(targs)
-        if self.save_preds is not None: 
-            torch.save(preds, self.save_preds/str(self.iter), pickle_protocol=self.pickle_protocol)
-        if self.save_targs is not None: 
-            torch.save(targs[0], self.save_targs/str(self.iter), pickle_protocol=self.pickle_protocol)
+        self._gather(self.pred, self.preds, self.save_preds)
+        if self.yb: self._gather(detuplify(self.yb), self.targets, self.save_targs)
         if self.with_loss:
             bs = find_bs(self.yb)
             loss = self.loss if self.loss.numel() == bs else self.loss.view(bs,-1).mean(1)
@@ -155,16 +157,16 @@ class GatherPredsCallback(Callback):
     def after_validate(self):
         "Concatenate all recorded tensors"
         if not hasattr(self, 'preds'): return
-        if self.with_input: self.inputs  = detuplify(to_concat(self.inputs, dim=self.concat_dim))
-        if self.with_preds: self.preds   = detuplify(to_concat(self.preds, dim=self.concat_dim))
-        if self.with_targs: self.targets = detuplify(to_concat(self.targets, dim=self.concat_dim))
-        if self.with_loss:  self.losses  = to_concat(self.losses)
+        if self.with_input: self.inputs = detuplify(to_concat(self.inputs, dim=self.concat_dim))
+        if self.with_preds: self.preds = detuplify(to_concat(self.preds, dim=self.concat_dim))
+        self.targets = to_concat(self.targets, dim=self.concat_dim) if self.targets else None
+        if self.with_loss: self.losses = to_concat(self.losses)
 
-    def all_tensors(self) -> (Tensor, list):
+    def all_tensors(self) -> list:
         "Returns all recorded tensors in the order [inputs, preds, targets, losses]"
-        res = [self.preds if self.with_preds else None, self.targets if self.with_targs else None]
-        if self.with_input: res = [self.inputs] + res
-        if self.with_loss:  res.append(self.losses)
+        res = [self.preds, self.targets]
+        if self.with_input: res.insert(0, self.inputs)
+        if self.with_loss: res.append(self.losses)
         return res
 
 # %% #1c76da8f

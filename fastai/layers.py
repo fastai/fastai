@@ -239,29 +239,22 @@ defaults.activation=nn.ReLU
 
 # %% #56f79d71
 class ConvLayer(nn.Sequential):
-    "Create a sequence of convolutional (`ni` to `nf`), ReLU (if `use_activ`) and `norm_type` layers."
+    "Convolution from `ni` to `nf` channels with optional normalization and activation."
     @delegates(nn.Conv2d)
     def __init__(self, ni, nf, ks=3, stride=1, padding=None, bias=None, ndim=2, norm_type=NormType.Batch, bn_1st=True,
                  act_cls=defaults.activation, transpose=False, init='auto', xtra=None, bias_std=0.01, **kwargs):
-        if padding is None: padding = ((ks-1)//2 if not transpose else 0)
-        bn = norm_type in (NormType.Batch, NormType.BatchZero)
-        inn = norm_type in (NormType.Instance, NormType.InstanceZero)
-        if bias is None: bias = not (bn or inn)
-        conv_func = _conv_func(ndim, transpose=transpose)
-        conv = conv_func(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
+        if padding is None: padding = 0 if transpose else (ks-1)//2
+        norm = None
+        if norm_type in (NormType.Batch, NormType.BatchZero): norm = BatchNorm(nf, ndim, norm_type)
+        elif norm_type in (NormType.Instance, NormType.InstanceZero): norm = InstanceNorm(nf, ndim, norm_type)
+        if bias is None: bias = norm is None
+        conv = _conv_func(ndim, transpose)(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
         act = None if act_cls is None else act_cls()
         init_linear(conv, act, init=init, bias_std=bias_std)
-        if   norm_type==NormType.Weight:   conv = weight_norm(conv)
+        if norm_type==NormType.Weight: conv = weight_norm(conv)
         elif norm_type==NormType.Spectral: conv = spectral_norm(conv)
-        layers = [conv]
-        act_bn = []
-        if act is not None: act_bn.append(act)
-        if bn: act_bn.append(BatchNorm(nf, norm_type=norm_type, ndim=ndim))
-        if inn: act_bn.append(InstanceNorm(nf, norm_type=norm_type, ndim=ndim))
-        if bn_1st: act_bn.reverse()
-        layers += act_bn
-        if xtra: layers.append(xtra)
-        super().__init__(*layers)
+        post = (norm,act) if bn_1st else (act,norm)
+        super().__init__(*(layer for layer in (conv,*post,xtra) if layer is not None))
 
 # %% #6d29cf74
 def AdaptiveAvgPool(sz=1, ndim=2):
@@ -448,54 +441,55 @@ class ProdLayer(Module):
 inplace_relu = partial(nn.ReLU, inplace=True)
 
 # %% #7f78b200
-def SEModule(ch, reduction, act_cls=defaults.activation):
-    nf = math.ceil(ch//reduction/8)*8
-    return SequentialEx(nn.AdaptiveAvgPool2d(1),
-                        ConvLayer(ch, nf, ks=1, norm_type=None, act_cls=act_cls),
-                        ConvLayer(nf, ch, ks=1, norm_type=None, act_cls=nn.Sigmoid),
+def SEModule(ch, reduction, act_cls=defaults.activation, ndim=2):
+    nf = max(8, math.ceil(ch//reduction/8)*8)
+    return SequentialEx(AdaptiveAvgPool(ndim=ndim),
+                        ConvLayer(ch, nf, ks=1, ndim=ndim, norm_type=None, act_cls=act_cls),
+                        ConvLayer(nf, ch, ks=1, ndim=ndim, norm_type=None, act_cls=nn.Sigmoid),
                         ProdLayer())
 
 # %% #41222e11
 class ResBlock(Module):
-    "Resnet block from `ni` to `nh` with `stride`"
+    "Residual block from `ni*expansion` to `nf*expansion` channels"
     @delegates(ConvLayer.__init__)
     def __init__(self, expansion, ni, nf, stride=1, groups=1, reduction=None, nh1=None, nh2=None, dw=False, g2=1,
                  sa=False, sym=False, norm_type=NormType.Batch, act_cls=defaults.activation, ndim=2, ks=3,
                  pool=AvgPool, pool_first=True, **kwargs):
-        norm2 = (NormType.BatchZero if norm_type==NormType.Batch else
-                 NormType.InstanceZero if norm_type==NormType.Instance else norm_type)
-        if nh2 is None: nh2 = nf
-        if nh1 is None: nh1 = nh2
+        norm2 = {NormType.Batch:NormType.BatchZero, NormType.Instance:NormType.InstanceZero}.get(norm_type, norm_type)
+        nh2 = ifnone(nh2, nf)
         nf,ni = nf*expansion,ni*expansion
-        k0 = dict(norm_type=norm_type, act_cls=act_cls, ndim=ndim, **kwargs)
-        k1 = dict(norm_type=norm2, act_cls=None, ndim=ndim, **kwargs)
-        convpath  = [ConvLayer(ni,  nh2, ks, stride=stride, groups=ni if dw else groups, **k0),
-                     ConvLayer(nh2,  nf, ks, groups=g2, **k1)
-        ] if expansion == 1 else [
-                     ConvLayer(ni,  nh1, 1, **k0),
-                     ConvLayer(nh1, nh2, ks, stride=stride, groups=nh1 if dw else groups, **k0),
-                     ConvLayer(nh2,  nf, 1, groups=g2, **k1)]
-        if reduction: convpath.append(SEModule(nf, reduction=reduction, act_cls=act_cls))
+        conv = partial(ConvLayer, norm_type=norm_type, act_cls=act_cls, ndim=ndim, **kwargs)
+        convpath = []
+        if expansion==1: nh1 = ni
+        else:
+            nh1 = ifnone(nh1, nh2)
+            convpath.append(conv(ni, nh1, 1))
+        convpath.append(conv(nh1, nh2, ks, stride=stride, groups=nh1 if dw else groups))
+        convpath.append(conv(nh2, nf, ks if expansion==1 else 1, groups=g2, norm_type=norm2, act_cls=None))
+        if reduction: convpath.append(SEModule(nf, reduction, act_cls, ndim))
         if sa: convpath.append(SimpleSelfAttention(nf,ks=1,sym=sym))
         self.convpath = nn.Sequential(*convpath)
         idpath = []
-        if ni!=nf: idpath.append(ConvLayer(ni, nf, 1, act_cls=None, ndim=ndim, **kwargs))
-        if stride!=1: idpath.insert((1,0)[pool_first], pool(stride, ndim=ndim, ceil_mode=True))
+        if ni!=nf: idpath.append(conv(ni, nf, 1, act_cls=None))
+        if stride!=1: idpath.insert(0 if pool_first else 1, pool(stride, ndim=ndim, ceil_mode=True))
         self.idpath = nn.Sequential(*idpath)
         self.act = defaults.activation(inplace=True) if act_cls is defaults.activation else act_cls()
 
     def forward(self, x): return self.act(self.convpath(x) + self.idpath(x))
 
 # %% #fc383839
+@delegates(ResBlock, but='nh1,nh2')
 def SEBlock(expansion, ni, nf, groups=1, reduction=16, stride=1, **kwargs):
     return ResBlock(expansion, ni, nf, stride=stride, groups=groups, reduction=reduction, nh1=nf*2, nh2=nf*expansion, **kwargs)
 
 # %% #20b0934f
+@delegates(ResBlock, but='nh2')
 def SEResNeXtBlock(expansion, ni, nf, groups=32, reduction=16, stride=1, base_width=4, **kwargs):
     w = math.floor(nf * (base_width / 64)) * groups
     return ResBlock(expansion, ni, nf, stride=stride, groups=groups, reduction=reduction, nh2=w, **kwargs)
 
 # %% #d24dd98e
+@delegates(ResBlock, but='nh2,dw')
 def SeparableBlock(expansion, ni, nf, reduction=16, stride=1, **kwargs):
     return ResBlock(expansion, ni, nf, stride=stride, reduction=reduction, nh2=nf*2, dw=True, **kwargs)
 

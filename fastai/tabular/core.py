@@ -42,42 +42,26 @@ def add_datepart(df, field_name, prefix=None, drop=True, time=False):
     return df
 
 # %% #4d78de59
-def _get_elapsed(df,field_names, date_field, base_field, prefix):
-    for f in field_names:
-        day1 = np.timedelta64(1, 'D')
-        last_date,last_base,res = np.datetime64(),None,[]
-        for b,v,d in zip(df[base_field].values, df[f].values, df[date_field].values):
-            if last_base is None or b != last_base: last_date,last_base = np.datetime64(),b
-            if v: last_date = d
-            res.append(((d-last_date).astype('timedelta64[D]') / day1))
-        df[prefix + f] = res
-    return df
+def _get_elapsed(rows, fields, date, base):
+    dates,keys = rows[date],rows[base]
+    elapsed = {}
+    for f in fields:
+        last = dates.where(rows[f]).groupby(keys, dropna=False).ffill()
+        elapsed[f] = (dates-last).dt.days.fillna(0).astype(int)
+    totals = rows.groupby(base, observed=True, dropna=False)[fields].rolling(7, min_periods=1).sum()
+    return pd.DataFrame(elapsed),totals.droplevel(0)
 
 # %% #e3901ffe
 def add_elapsed_times(df, field_names, date_field, base_field):
-    "Add in `df` for each event in `field_names` the elapsed time according to `date_field` grouped by `base_field`"
-    field_names = list(L(field_names))
-    #Make sure date_field is a date and base_field a bool
-    df[field_names] = df[field_names].astype('bool')
+    "Within each group, `After` gives days since the last event and `Before` gives negative days to the next. A missing date in either direction gives zero. Counts cover seven rows including the current row, with ties in input order."
+    fields = list(L(field_names))
+    df[fields] = df[fields].astype(bool)
     make_date(df, date_field)
-
-    work_df = df[field_names + [date_field, base_field]]
-    work_df = work_df.sort_values([base_field, date_field])
-    work_df = _get_elapsed(work_df, field_names, date_field, base_field, 'After')
-    work_df = work_df.sort_values([base_field, date_field], ascending=[True, False])
-    work_df = _get_elapsed(work_df, field_names, date_field, base_field, 'Before')
-
-    for a in ['After' + f for f in field_names] + ['Before' + f for f in field_names]: work_df[a] = work_df[a].fillna(0).astype(int)
-
-    for a,s in zip([True, False], ['_bw', '_fw']):
-        work_df = work_df.set_index(date_field)
-        tmp = (work_df[[base_field] + field_names].sort_index(ascending=a).groupby(base_field).rolling(7, min_periods=1).sum())
-        if base_field in tmp: tmp.drop(base_field, axis=1,inplace=True)
-        tmp.reset_index(inplace=True)
-        work_df.reset_index(inplace=True)
-        work_df = work_df.merge(tmp, 'left', [date_field, base_field], suffixes=['', s])
-    work_df.drop(field_names, axis=1, inplace=True)
-    return df.merge(work_df, 'left', [date_field, base_field])
+    df = df.reset_index(drop=True)
+    rows = df.sort_values(date_field, kind='stable')
+    after,bw = _get_elapsed(rows, fields, date_field, base_field)
+    before,fw = _get_elapsed(rows.iloc[::-1], fields, date_field, base_field)
+    return pd.concat([df, after.add_prefix('After'), before.add_prefix('Before'), bw.add_suffix('_bw'), fw.add_suffix('_fw')], axis=1)
 
 # %% #6086b66b
 def cont_cat_split(df, max_card=20, dep_var=None):
@@ -154,20 +138,19 @@ class Tabular(CollBase, GetAttr, FilteredBase):
         super().__init__(df)
 
         self.y_names,self.device = L(y_names),device
-        if y_block is None and self.y_names:
-            # Make ys categorical if they're not numeric
-            ys = df[self.y_names]
-            if len(ys.select_dtypes(include='number').columns)!=len(ys.columns): y_block = CategoryBlock()
-            else: y_block = RegressionBlock()
-        if y_block is not None and do_setup:
-            if callable(y_block): y_block = y_block()
-            procs = L(procs) + y_block.type_tfms
+        if do_setup:
+            if y_block is None and self.y_names:
+                categorical = df[self.y_names].select_dtypes(exclude='number')
+                y_block = CategoryBlock if len(categorical.columns) else RegressionBlock
+            if y_block is not None:
+                if callable(y_block): y_block = y_block()
+                procs = L(procs) + y_block.type_tfms
         self.cat_names,self.cont_names,self.procs = L(cat_names),L(cont_names),Pipeline(procs)
         self.split = len(df) if splits is None else len(splits[0])
         if do_setup: self.setup()
 
     def new(self, df, inplace=False):
-        return type(self)(df, do_setup=False, reduce_memory=False, y_block=TransformBlock(), inplace=inplace,
+        return type(self)(df, do_setup=False, reduce_memory=False, inplace=inplace,
             **attrdict(self, 'procs','cat_names','cont_names','y_names', 'device'))
 
     def subset(self, i): return self.new(self.items[slice(0,self.split) if i==0 else slice(self.split,len(self))])
@@ -175,7 +158,10 @@ class Tabular(CollBase, GetAttr, FilteredBase):
     def decode(self): return self.procs.decode(self)
     def decode_row(self, row): return self.new(pd.DataFrame(row).T).decode().items.iloc[0]
     def show(self, max_n=10, **kwargs): display_df(self.new(self.all_cols[:max_n]).decode().items)
-    def setup(self): self.procs.setup(self)
+    def setup(self):
+        for proc in self.procs.fs:
+            proc.setup(self, train_setup=True)
+            proc(self)
     def process(self): self.procs(self)
     def loc(self): return self.items.loc
     def iloc(self): return _TabIloc(self)
@@ -220,11 +206,6 @@ _add_prop(Tabular, 'all_col')
 class TabularProc(InplaceTransform):
     "Base class to write a non-lazy tabular processor for dataframes"
     train_setup = True
-    def setup(self, items=None, train_setup=False):
-        super().setup(items, train_setup=train_setup)
-        # Procs are called as soon as data is available
-        return self(items.items if isinstance(items,Datasets) else items)
-
     @property
     def name(self): return f"{super().name} -- {init_args(self)}"
 
@@ -249,10 +230,9 @@ class Categorify(TabularProc):
 @Categorize
 def setups(self, to:Tabular):
     if len(to.y_names) > 0:
-        if self.vocab is None: self.vocab = CategoryMap(getattr(to, 'train', to).iloc[:,to.y_names[0]].items, strict=True)
+        if self.vocab is None: self.vocab = CategoryMap(to.iloc[:,to.y_names[0]].items, strict=True)
         else: self.vocab = CategoryMap(self.vocab, sort=False, add_na=self.add_na)
         self.c = len(self.vocab)
-    return self(to)
 
 @Categorize
 def encodes(self, to:Tabular):
@@ -267,9 +247,8 @@ def decodes(self, to:Tabular):
 # %% #c786be37
 @Normalize
 def setups(self, to:Tabular):
-    store_attr(but='to', means=dict(getattr(to, 'train', to).conts.mean()),
-        stds=dict(getattr(to, 'train', to).conts.std(ddof=0)+1e-7))
-    return self(to)
+    store_attr(but='to', means=dict(to.conts.mean()),
+        stds=dict(to.conts.std(ddof=0)+1e-7))
 
 @Normalize
 def encodes(self, to:Tabular):
@@ -372,7 +351,6 @@ TabularPandas._dl_type = TabWeightedDL
 @EncodedMultiCategorize
 def setups(self, to:Tabular):
     self.c = len(self.vocab)
-    return self(to)
 
 @EncodedMultiCategorize
 def encodes(self, to:Tabular): return to
@@ -387,7 +365,6 @@ def decodes(self, to:Tabular):
 def setups(self, to:Tabular):
     if self.c is not None: return
     self.c = len(to.y_names)
-    return to
 
 @RegressionSetup
 def encodes(self, to:Tabular): return to
