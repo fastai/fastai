@@ -117,7 +117,7 @@ def after_batch(self:WandbCallback):
         batch_time = time.perf_counter() - self.ti_batch
         self._wandb_step += 1
         self._wandb_epoch += 1/self.n_iter
-        hypers = {f'{k}_{i}':v for i,h in enumerate(self.opt.hypers) for k,v in h.items()}
+        hypers = {f'{k}_{i}':v for i,h in enumerate(get_hypers(self.opt)) for k,v in h.items()}
         wandb.log({'epoch': self._wandb_epoch, 'train_loss': self.smooth_loss, 'raw_loss': self.loss, **hypers}, step=self._wandb_step)
         wandb.log({'train_samples_per_sec': len(self.xb[0]) / batch_time}, step=self._wandb_step)
         
@@ -183,8 +183,8 @@ def gather_args(self:Learner):
         args['batch per epoch'] = len(self.dls.train)
         args['model parameters'] = total_params(self.model)[0]
         args['device'] = self.dls.device.type
-        args['frozen'] = bool(self.opt.frozen_idx)
-        args['frozen idx'] = self.opt.frozen_idx
+        args['frozen'] = bool(self.frozen_idx)
+        args['frozen idx'] = self.frozen_idx
         args['dataset.tfms'] = f'{self.dls.dataset.tfms}'
         args['dls.after_item'] = f'{self.dls.after_item}'
         args['dls.before_batch'] = f'{self.dls.before_batch}'

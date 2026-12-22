@@ -96,10 +96,11 @@ class ParamScheduler(Callback):
     def before_batch(self): self._update_val(self.pct_train)
 
     def _update_val(self, pct):
-        for n,f in self.scheds.items(): self.opt.set_hyper(n, f(pct))
+        for n,f in self.scheds.items(): set_hyper(self.opt, n, f(pct))
 
     def after_batch(self):
-        for p in self.scheds.keys(): self.hps[p].append(self.opt.hypers[-1][p])
+        h = get_hypers(self.opt)[-1]
+        for p in self.scheds: self.hps[p].append(h[p])
 
     def after_fit(self):
         if hasattr(self.learn, 'recorder') and hasattr(self, 'hps'): self.recorder.hps = self.hps
@@ -112,8 +113,8 @@ class ParamScheduler(Callback):
 # %% #e18e1f8a
 def _set_lrs(learn, lr):
     if learn.opt is None: learn.create_opt()
-    learn.opt.set_hyper('lr', learn.lr if lr is None else lr)
-    return np.array([h['lr'] for h in learn.opt.hypers])
+    set_hyper(learn.opt, 'lr', learn.lr if lr is None else lr)
+    return np.array([h['lr'] for h in learn.opt.param_groups])
 
 @patch
 def fit_one_cycle(self:Learner, n_epoch, lr_max=None, div=25., div_final=1e5, pct_start=0.25, wd=None,

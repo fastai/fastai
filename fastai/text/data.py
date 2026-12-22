@@ -249,7 +249,7 @@ class TextBlock(TransformBlock):
 class TextDataLoaders(DataLoaders):
     "Basic wrapper around several `DataLoader`s with factory methods for NLP problems"
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_folder(cls, path, train='train', valid='valid', valid_pct=None, seed=None, vocab=None, text_vocab=None, is_lm=False,
                     tok_tfm=None, seq_len=72, splitter=None, backwards=False, **kwargs):
         "Create from imagenet style dataset in `path` with `train` and `valid` subfolders (or provide `valid_pct`)"
@@ -262,10 +262,10 @@ class TextDataLoaders(DataLoaders):
                            get_items=get_items,
                            splitter=splitter,
                            get_y=None if is_lm else parent_label)
-        return cls.from_dblock(dblock, path, path=path, seq_len=seq_len, **kwargs)
+        return dblock.dataloaders(path, path=path, seq_len=seq_len, **kwargs)
 
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_df(cls, df, path='.', valid_pct=0.2, seed=None, text_col=0, label_col=1, label_delim=None, y_block=None,
                 text_vocab=None, is_lm=False, valid_col=None, tok_tfm=None, tok_text_col="text", seq_len=72, backwards=False, **kwargs):
         "Create from `df` in `path` with `valid_pct`"
@@ -278,7 +278,7 @@ class TextDataLoaders(DataLoaders):
                            get_x=ColReader(tok_text_col),
                            get_y=None if is_lm else ColReader(label_col, label_delim=label_delim),
                            splitter=splitter)
-        return cls.from_dblock(dblock, df, path=path, seq_len=seq_len, **kwargs)
+        return dblock.dataloaders(df, path=path, seq_len=seq_len, **kwargs)
 
     @classmethod
     def from_csv(cls, path, csv_fname='labels.csv', header='infer', delimiter=None, quoting=csv.QUOTE_MINIMAL, **kwargs):

@@ -110,55 +110,40 @@ class AWD_LSTM(Module):
         bidir:bool=False # If set to `True` uses bidirectional LSTM layers
     ):
         store_attr('emb_sz,n_hid,n_layers,pad_token')
-        self.bs = 1
         self.n_dir = 2 if bidir else 1
         self.encoder = nn.Embedding(vocab_sz, emb_sz, padding_idx=pad_token)
         self.encoder_dp = EmbeddingDropout(self.encoder, embed_p)
-        self.rnns = nn.ModuleList([self._one_rnn(emb_sz if l == 0 else n_hid, (n_hid if l != n_layers - 1 else emb_sz)//self.n_dir,
-                                                 bidir, weight_p, l) for l in range(n_layers)])
+        self.rnns = nn.ModuleList()
+        ni = emb_sz
+        for i in range(n_layers):
+            nf = emb_sz if i==n_layers-1 else n_hid
+            rnn = nn.LSTM(ni, nf//self.n_dir, batch_first=True, bidirectional=bidir)
+            self.rnns.append(WeightDropout(rnn, weight_p))
+            ni = nf
         self.encoder.weight.data.uniform_(-self.initrange, self.initrange)
         self.input_dp = RNNDropout(input_p)
-        self.hidden_dps = nn.ModuleList([RNNDropout(hidden_p) for l in range(n_layers)])
+        self.hidden_dps = nn.ModuleList(RNNDropout(hidden_p) for _ in self.rnns)
         self.reset()
 
     def forward(self, inp:Tensor, from_embeds:bool=False):
-        bs,sl = inp.shape[:2] if from_embeds else inp.shape
-        if bs!=self.bs: self._change_hidden(bs)
-
+        bs = inp.shape[0]
         output = self.input_dp(inp if from_embeds else self.encoder_dp(inp))
         new_hidden = []
-        for l, (rnn,hid_dp) in enumerate(zip(self.rnns, self.hidden_dps)):
-            output, new_h = rnn(output, self.hidden[l])
+        for i,(rnn,hid_dp,state) in enumerate(zip(self.rnns, self.hidden_dps, self.hidden)):
+            if state is not None and bs!=self.bs:
+                state = tuple(F.pad(h, (0,0,0,bs-self.bs)) for h in state)
+            output,new_h = rnn(output, state)
             new_hidden.append(new_h)
-            if l != self.n_layers - 1: output = hid_dp(output)
+            if i!=self.n_layers-1: output = hid_dp(output)
+        self.bs = bs
         self.hidden = to_detach(new_hidden, cpu=False, gather=False)
         return output
 
-    def _change_hidden(self, bs):
-        self.hidden = [self._change_one_hidden(l, bs) for l in range(self.n_layers)]
-        self.bs = bs
-
-    def _one_rnn(self, n_in, n_out, bidir, weight_p, l):
-        "Return one of the inner rnn"
-        rnn = nn.LSTM(n_in, n_out, 1, batch_first=True, bidirectional=bidir)
-        return WeightDropout(rnn, weight_p)
-
-    def _one_hidden(self, l):
-        "Return one hidden state"
-        nh = (self.n_hid if l != self.n_layers - 1 else self.emb_sz) // self.n_dir
-        return (one_param(self).new_zeros(self.n_dir, self.bs, nh), one_param(self).new_zeros(self.n_dir, self.bs, nh))
-
-    def _change_one_hidden(self, l, bs):
-        if self.bs < bs:
-            nh = (self.n_hid if l != self.n_layers - 1 else self.emb_sz) // self.n_dir
-            return tuple(torch.cat([h, h.new_zeros(self.n_dir, bs-self.bs, nh)], dim=1) for h in self.hidden[l])
-        if self.bs > bs: return (self.hidden[l][0][:,:bs].contiguous(), self.hidden[l][1][:,:bs].contiguous())
-        return self.hidden[l]
-
     def reset(self):
         "Reset the hidden states"
-        [r.reset() for r in self.rnns if hasattr(r, 'reset')]
-        self.hidden = [self._one_hidden(l) for l in range(self.n_layers)]
+        for rnn in self.rnns: rnn.reset()
+        self.bs = 0
+        self.hidden = [None]*self.n_layers
 
 # %% #86081d3c
 def awd_lstm_lm_split(model):

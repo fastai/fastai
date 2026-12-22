@@ -214,7 +214,7 @@ def summary(self:Learner):
     res = module_summary(self, *xb)
     res += f"Optimizer used: {self.opt_func}\nLoss function: {self.loss_func}\n\n"
     if self.opt is not None:
-        res += f"Model " + ("unfrozen\n\n" if self.opt.frozen_idx==0 else f"frozen up to parameter group #{self.opt.frozen_idx}\n\n")
+        res += f"Model " + ("unfrozen\n\n" if self.frozen_idx==0 else f"frozen up to parameter group #{self.frozen_idx}\n\n")
     res += "Callbacks:\n" + '\n'.join(f"  - {cb}" for cb in self.cbs.sorted('order'))
     return PrettyString(res)
 
