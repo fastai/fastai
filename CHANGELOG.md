@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.0
+
+### Breaking Changes
+
+- Use PyTorch optimizers directly in Learner and replace OptimWrapper with live parameter groups ([#4227](https://github.com/fastai/fastai/pull/4227)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.8.15
 
 ### New Features
