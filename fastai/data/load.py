@@ -16,10 +16,11 @@ _loaders = (_MultiProcessingDataLoaderIter,_SingleProcessDataLoaderIter)
 def _wif(worker_id):
     set_num_threads(1)
     info = get_worker_info()
-    ds = info.dataset.d
-    ds.num_workers,ds.offs = info.num_workers,info.id
     set_seed(info.seed)
-    ds.wif()
+    info.dataset.d.wif()
+
+def _worker_kwargs(dl):
+    return attrdict(dl, 'num_workers', 'pin_memory', 'timeout', 'persistent_workers', 'pin_memory_device')
 
 class _FakeLoader:
     def _fn_noops(self, x=None, *args, **kwargs): return x
@@ -28,12 +29,10 @@ class _FakeLoader:
     _index_sampler,generator,prefetch_factor,_get_shared_seed  = Inf.count,None,2,noop
     dataset_kind = _dataset_kind = _DatasetKind.Iterable
 
-    def __init__(self, d, pin_memory, num_workers, timeout, persistent_workers,pin_memory_device):
+    def __init__(self, d, pin_memory, num_workers, timeout, persistent_workers, pin_memory_device):
         self.dataset,self.default,self.worker_init_fn = self,d,_wif
         store_attr()
-
-    def worker_kwargs(self):
-        return attrdict(self, 'num_workers', 'pin_memory', 'timeout', 'persistent_workers', 'pin_memory_device')
+        if sys.platform == 'darwin' or (sys.platform == 'win32' and IN_NOTEBOOK): self.num_workers = 0
 
     def __iter__(self): return iter(self.d.create_batches(self.d.sample()))
 
@@ -106,11 +105,8 @@ class DataLoader(GetAttr):
             try: n = len(dataset)
             except TypeError: pass
         store_attr('dataset,bs,shuffle,drop_last,indexed,n,pin_memory,timeout,device')
-        self.rng,self.num_workers,self.offs = random.Random(random.randint(0,2**32-1)),1,0
-        if sys.platform == "win32" and IN_NOTEBOOK and num_workers > 0: num_workers = 0       
-        if sys.platform == "darwin" and num_workers > 0: num_workers = 0       
-        self.fake_l = _FakeLoader(self, pin_memory, num_workers, timeout, persistent_workers=persistent_workers,
-                                  pin_memory_device=pin_memory_device)
+        self.rng = random.Random(random.randint(0,2**32-1))
+        self.fake_l = _FakeLoader(self, pin_memory, num_workers, timeout, persistent_workers, pin_memory_device)
 
     def __len__(self):
         if self.n is None: raise TypeError
@@ -123,8 +119,10 @@ class DataLoader(GetAttr):
         if self.shuffle: idxs = self.shuffle_fn(idxs)
         return idxs
     
-    def sample(self): 
-        return (b for i,b in enumerate(self.__idxs) if i//(self.bs or 1)%self.num_workers==self.offs)
+    def sample(self):
+        info = get_worker_info()
+        if info is None or info.dataset is not self.fake_l: return iter(self.__idxs)
+        return (b for i,b in enumerate(self.__idxs) if i//(self.bs or 1)%info.num_workers==info.id)
 
     def __iter__(self):
         self.randomize()
@@ -146,7 +144,7 @@ class DataLoader(GetAttr):
     def new(self, dataset=None, cls=None, **kwargs):
         if dataset is None: dataset = self.dataset
         if cls is None: cls = type(self)
-        cur_kwargs = dict(dataset=dataset, **self.fake_l.worker_kwargs(), **attrdict(self, 'bs', 'shuffle', 'drop_last', 'indexed', 'device'))
+        cur_kwargs = dict(dataset=dataset, **_worker_kwargs(self.fake_l), **attrdict(self, 'bs', 'shuffle', 'drop_last', 'indexed', 'device'))
         for n in self._methods:
             o = getattr(self, n)
             if not isinstance(o, MethodType): cur_kwargs[n] = o
@@ -198,7 +196,7 @@ class DataLoader(GetAttr):
 # %% #5376964d
 add_docs(DataLoader, "API compatible with PyTorch DataLoader, with a lot more callbacks and flexibility",
          get_idxs       = "Return a list of indices to reference the dataset. Calls `shuffle_fn` internally if `shuffle=True`.",
-         sample         = "Same as `get_idxs` but returns a generator of indices to reference the dataset.",
+         sample         = "Iterate over the indices for this worker's batches, or all indices when loading in the main process.",
          create_batches = "Takes output of `sample` as input, and returns batches of data. Does not apply `after_batch`.",
          new            = "Create a new `DataLoader` with given arguments keeping remaining arguments same as original `DataLoader`.",
          prebatched     = "Check if `bs` is None.",

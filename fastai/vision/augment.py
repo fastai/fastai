@@ -195,6 +195,11 @@ class CropPad(DisplayedTransform):
         return x.crop_pad(self.size, pad_mode=self.pad_mode)
 
 # %% #74b79240
+_Crop = namedtuple('_Crop', 'size tl orig_sz')
+
+def _crop(orig_sz, size, center):
+    return _Crop(size, _crop_origin(orig_sz, size, center), orig_sz)
+
 @delegates()
 class RandomCrop(_BeforeTransform):
     "Randomly crop an image to `size`"
@@ -211,10 +216,9 @@ class RandomCrop(_BeforeTransform):
         split_idx:int # Index of the train/valid dataset
     ):
         "Pick one offset for the image and all its targets."
-        self.orig_sz = _get_sz(b)
-        self.tl = _crop_origin(self.orig_sz, self.size, split_idx)
+        self.crop = _crop(_get_sz(b), self.size, split_idx)
 
-    def encodes(self, x:Image.Image|TensorPoint): return x.crop_pad(self.size, self.tl, orig_sz=self.orig_sz)
+    def encodes(self, x:Image.Image|TensorPoint): return x.crop_pad(*self.crop)
 
 # %% #00527c2c
 mk_class('ResizeMethod', **{o:o.lower() for o in ['Squish', 'Crop', 'Pad']},
@@ -271,13 +275,11 @@ def _center_crop_size(w, h, ratio):
     if w/h > ratio[1]: return int(h*ratio[1]), h
     return w,h
 
-def _resized_crop(tfm, valid_scale=None):
-    w,h = tfm.orig_sz
-    size = _random_crop_size(tfm,w,h) if valid_scale is None else None
-    if size: return size, _crop_origin(tfm.orig_sz, size, False)
-    nw,nh = _center_crop_size(w,h,tfm.ratio)
+def _resized_crop(tfm, orig_sz, valid_scale=None):
+    if valid_scale is None and (size := _random_crop_size(tfm, *orig_sz)): return _crop(orig_sz, size, False)
+    nw,nh = _center_crop_size(*orig_sz, tfm.ratio)
     if valid_scale is not None: nw,nh = int(nw*valid_scale),int(nh*valid_scale)
-    return (nw,nh), _crop_origin(tfm.orig_sz, (nw,nh), True)
+    return _crop(orig_sz, (nw,nh), True)
 
 @delegates()
 class RandomResizedCrop(_BeforeTransform):
@@ -301,17 +303,18 @@ class RandomResizedCrop(_BeforeTransform):
         b, 
         split_idx # Index of the train/valid dataset
     ):
-        self.orig_sz = _get_sz(b)
-        self.final_size = self.size
+        orig_sz = _get_sz(b)
         if split_idx:
             xtra = math.ceil(max(self.size)*self.val_xtra/8)*8
             self.final_size = self.size.add(xtra)
-            self.cp_size,self.tl = self.orig_sz,(0,0)
-        else: self.cp_size,self.tl = _resized_crop(self)
+            self.crop = _Crop(orig_sz, (0,0), orig_sz)
+        else:
+            self.final_size = self.size
+            self.crop = _resized_crop(self, orig_sz)
 
     def encodes(self, x:Image.Image|TensorPoint):
-        res = x.crop_pad(self.cp_size, self.tl, orig_sz=self.orig_sz,
-            resize_mode=self.mode_mask if isinstance(x,PILMask) else self.mode, resize_to=self.final_size)
+        mode = self.mode_mask if isinstance(x,PILMask) else self.mode
+        res = x.crop_pad(*self.crop, resize_mode=mode, resize_to=self.final_size)
         if self.final_size != self.size: res = res.crop_pad(self.size) #Validation set: one final center crop
         return res
 
@@ -507,18 +510,17 @@ class RandomResizedCropGPU(_BeforeTransform):
         super().__init__(**kwargs)
 
     def before_call(self, b, split_idx):
-        self.orig_sz = _get_sz(b)
-        self.cp_size,self.tl = _resized_crop(self, self.valid_scale if split_idx else None)
+        self.crop = _resized_crop(self, _get_sz(b), self.valid_scale if split_idx else None)
 
     def encodes(self, x:TensorImage|TensorMask):
-        l,t = self.tl
-        w,h = self.cp_size
+        l,t = self.crop.tl
+        w,h = self.crop.size
         mode = self.mode_mask if isinstance(x,TensorMask) else self.mode
         return x[...,t:t+h,l:l+w].affine_coord(sz=self.size, mode=mode)
 
     def encodes(self, x:TensorPoint):
-        size = self.size[::-1] if self.size else self.cp_size
-        return x.crop_pad(self.cp_size, self.tl, orig_sz=self.orig_sz, resize_to=size)
+        size = self.size[::-1] if self.size else self.crop.size
+        return x.crop_pad(*self.crop, resize_to=size)
 
 # %% #879b316d
 def mask_tensor(

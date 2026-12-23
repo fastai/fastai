@@ -82,7 +82,11 @@ def _convert_params(params):
     groups = params if isinstance(params[0], (L,list)) else [params]
     return [{'params':pg} for pg in groups]
 
-def freeze_groups(opt, n, force_train=()):
+def freeze_groups(
+    opt, # A fastai or PyTorch optimizer
+    n:int, # Index of the first trainable group. Negative indices count from the end.
+    force_train=() # Parameters that stay trainable even in frozen groups
+):
     "Freeze groups before `n`, keeping parameters in `force_train` trainable. Return the first unfrozen index."
     groups = opt.param_groups
     if n < 0: n += len(groups)
@@ -134,17 +138,6 @@ class Optimizer:
             params,hyper = pg['params'],_hyper(pg)
             res.extend((p,params,self.state[p],hyper) for p in params if not with_grad or getattr(p,'grad',None) is not None)
         return res
-
-    def freeze_to(self,
-        n:int # Freeze up to `n` layers
-    ):
-        freeze_groups(self, n)
-
-    def freeze(self):
-        assert(len(self.param_groups)>1)
-        self.freeze_to(-1)
-
-    def unfreeze(self): self.freeze_to(0)
 
     def zero_grad(self):
         for p,*_ in self.all_params(with_grad=True):
@@ -220,6 +213,11 @@ def momentum_step(p, lr, grad_avg, **kwargs):
     p.data.add_(grad_avg, alpha=-lr)
 
 # %% #1871fb31
+def _base_cbs(decouple_wd, mom=0):
+    cbs = [weight_decay if decouple_wd else l2_reg]
+    if mom!=0: cbs.append(average_grad)
+    return cbs
+
 def SGD(
     params:Tensor|Iterable, # Model parameters
     lr:float|slice, # Default learning rate
@@ -228,9 +226,7 @@ def SGD(
     decouple_wd:bool=True # Apply true weight decay or L2 regularization (SGD)
 ) -> Optimizer:
     "A SGD `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    if mom != 0: cbs.append(average_grad)
-    cbs.append(sgd_step if mom==0 else momentum_step)
+    cbs = _base_cbs(decouple_wd, mom) + [sgd_step if mom==0 else momentum_step]
     return Optimizer(params, cbs, lr=lr, mom=mom, wd=wd)
 
 # %% #148e2a6b
@@ -252,9 +248,7 @@ def RMSProp(
     decouple_wd:bool=True # Apply true weight decay or L2 regularization (RMSProp)
 ) -> Optimizer:
     "A RMSProp `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    cbs += ([average_sqr_grad] if mom==0. else [average_grad, average_sqr_grad])
-    cbs.append(rms_prop_step)
+    cbs = _base_cbs(decouple_wd, mom) + [average_sqr_grad, rms_prop_step]
     return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd)
 
 # %% #c0b57544
@@ -277,6 +271,9 @@ def adam_step(p, lr, mom, step, sqr_mom, grad_avg, sqr_avg, eps, **kwargs):
 adam_step._defaults = dict(eps=1e-5)
 
 # %% #b52d9314
+def _adam_cbs(decouple_wd, step, sqr=average_sqr_grad):
+    return _base_cbs(decouple_wd) + [partial(average_grad, dampening=True), sqr, step_stat, step]
+
 def Adam(
     params:Tensor|Iterable, # Model parameters
     lr:float|slice, # Default learning rate
@@ -287,8 +284,7 @@ def Adam(
     decouple_wd:bool=True # Apply true weight decay (AdamW) or L2 regularization (Adam)
 ) -> Optimizer:
     "A Adam/AdamW `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    cbs += [partial(average_grad, dampening=True), average_sqr_grad, step_stat, adam_step]
+    cbs = _adam_cbs(decouple_wd, adam_step)
     return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd)
 
 # %% #55b54504
@@ -321,8 +317,7 @@ def RAdam(
     decouple_wd:bool=True # Apply true weight decay (RAdamW) or L2 regularization (RAdam)
 ) -> Optimizer:
     "A RAdam/RAdamW `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    cbs += [partial(average_grad, dampening=True), average_sqr_grad, step_stat, radam_step]
+    cbs = _adam_cbs(decouple_wd, radam_step)
     return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd, beta=beta)
 
 # %% #e09a902d
@@ -349,8 +344,7 @@ def QHAdam(
     decouple_wd:bool=True, # Apply true weight decay (QHAdamW) or L2 regularization (QHAdam)
 ) -> Optimizer:
     "A QHAdam/QHAdamW `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    cbs += [partial(average_grad, dampening=True), partial(average_sqr_grad, dampening=True), step_stat, qhadam_step]
+    cbs = _adam_cbs(decouple_wd, qhadam_step, partial(average_sqr_grad, dampening=True))
     return Optimizer(params, cbs, lr=lr, nu_1=nu_1, nu_2=nu_2 ,
                      mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd)
 
@@ -380,9 +374,7 @@ def Larc(
     decouple_wd:bool=True # Apply true weight decay or L2 regularization
 ) -> Optimizer:
     "A LARC/LARS `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    if mom!=0.: cbs.append(average_grad)
-    cbs += [partial(larc_layer_lr, clip=clip), larc_step]
+    cbs = _base_cbs(decouple_wd, mom) + [partial(larc_layer_lr, clip=clip), larc_step]
     return Optimizer(params, cbs, lr=lr, mom=mom, trust_coeff=trust_coeff, eps=eps, wd=wd)
 
 # %% #bc641087
@@ -409,8 +401,7 @@ def Lamb(
     decouple_wd:bool=True # Apply true weight decay or L2 regularization
 ) -> Optimizer:
     "A LAMB `Optimizer`"
-    cbs = [weight_decay] if decouple_wd else [l2_reg]
-    cbs += [partial(average_grad, dampening=True), average_sqr_grad, step_stat, lamb_step]
+    cbs = _adam_cbs(decouple_wd, lamb_step)
     return Optimizer(params, cbs, lr=lr, mom=mom, sqr_mom=sqr_mom, eps=eps, wd=wd)
 
 # %% #e52b19a6

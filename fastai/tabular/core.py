@@ -203,11 +203,9 @@ _add_prop(Tabular, 'x')
 _add_prop(Tabular, 'all_col')
 
 # %% #5c7cd5ef
-class TabularProc(InplaceTransform):
+class TabularProc(InplaceTransform, DisplayedTransform):
     "Base class to write a non-lazy tabular processor for dataframes"
     train_setup = True
-    @property
-    def name(self): return f"{super().name} -- {init_args(self)}"
 
 # %% #87389d74
 def _apply_cats (voc, add, c):
@@ -276,8 +274,7 @@ class FillMissing(TabularProc):
 
     def setups(self, to):
         missing = pd.isnull(to.conts).any()
-        store_attr(but='to', na_dict={n: self.fill_strategy(to[n], self.fill_vals[n]) for n in missing[missing].keys()})
-        self.fill_strategy = self.fill_strategy.__name__
+        self.na_dict = {n: self.fill_strategy(to[n], self.fill_vals[n]) for n in missing[missing].keys()}
 
     def encodes(self, to):
         missing = pd.isnull(to.conts)
