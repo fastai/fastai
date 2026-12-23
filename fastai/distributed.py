@@ -11,7 +11,7 @@ __all__ = ['ParallelTrainer', 'setup_distrib', 'teardown_distrib', 'DistributedD
 from .basics import *
 from .callback.progress import ProgressCallback
 from torch.nn.parallel import DistributedDataParallel, DataParallel
-from .data.load import _FakeLoader,_loaders
+from .data.load import _FakeLoader, _worker_kwargs
 try: from accelerate import Accelerator
 except ModuleNotFoundError: pass
 
@@ -84,13 +84,11 @@ class DistributedDL(TfmdDL):
         if world_size is None: world_size=num_distrib()
         store_attr()
         if type(dl) == torch.utils.data.DataLoader:
-            shuffle = True if eq(type(dl.sampler), torch.utils.data.RandomSampler) else False
-            self.dl = DataLoader(dataset=dl.dataset, bs=dl.batch_size, num_workers=dl.num_workers, \
-                pin_memory=dl.pin_memory, timeout=dl.timeout, shuffle=shuffle, drop_last=dl.drop_last, persistent_workers=dl.persistent_workers)
-        self.bs,self.drop_last,self.dataset,fake,self.num_workers,self.offs,self.pin_memory = \
-            attrgetter('bs','drop_last','dataset','fake_l','num_workers','offs','pin_memory')(self.dl)
+            shuffle = type(dl.sampler) is torch.utils.data.RandomSampler
+            self.dl = DataLoader(dl.dataset, bs=dl.batch_size, shuffle=shuffle, drop_last=dl.drop_last, **_worker_kwargs(dl))
+        self.bs,self.drop_last,self.dataset,self.pin_memory = attrgetter('bs','drop_last','dataset','pin_memory')(self.dl)
         if device is None: self.device = self.dl.device
-        self.fake_l = _FakeLoader(self, **fake.worker_kwargs())
+        self.fake_l = _FakeLoader(self, **_worker_kwargs(self.dl.fake_l))
         
     def _broadcast(self,t,rank):
         "Broadcasts t from rank `rank` to all other ranks. Returns t so t is same for all ranks after call."

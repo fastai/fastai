@@ -201,7 +201,7 @@ def create_timm_model(arch, n_out, cut=None, pretrained=True, n_in=3, init=nn.in
     return res,model.default_cfg
 
 # %% #0efe32f4
-def _add_norm(dls, stats, n_in=3):
+def _add_norm(dls, stats, n_in):
     if stats is None or n_in!=len(stats[0]): return
     if not dls.after_batch.fs.filter(risinstance(Normalize)):
         dls.add_tfms([Normalize.from_stats(*stats)],'after_batch')

@@ -310,11 +310,8 @@ class Learner(GetAttr):
         with ContextManagers(ctx_mgrs):
             self._do_epoch_validate(dl=dl)
             if act is None: act = getcallable(self.loss_func, 'activation')
-            res = cb.all_tensors()
-            pred_i = 1 if with_input else 0
-            if res[pred_i] is not None:
-                res[pred_i] = act(res[pred_i])
-                if with_decoded: res.insert(pred_i+2, getcallable(self.loss_func, 'decodes')(res[pred_i]))
+            decode = getcallable(self.loss_func, 'decodes') if with_decoded else None
+            res = cb.all_tensors(act, decode)
             if reorder and hasattr(dl, 'get_idxs'): res = nested_reorder(res, tensor(idxs).argsort())
             return tuple(res)
         self._end_cleanup()

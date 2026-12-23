@@ -162,10 +162,12 @@ class GatherPredsCallback(Callback):
         self.targets = to_concat(self.targets, dim=self.concat_dim) if self.targets else None
         if self.with_loss: self.losses = to_concat(self.losses)
 
-    def all_tensors(self) -> list:
-        "Returns all recorded tensors in the order [inputs, preds, targets, losses]"
-        res = [self.preds, self.targets]
-        if self.with_input: res.insert(0, self.inputs)
+    def all_tensors(self, act=noop, decode=None) -> list:
+        "Return predictions and targets, optionally preceded by inputs and followed by decoded predictions and losses."
+        preds = act(self.preds) if self.preds is not None else None
+        res = [self.inputs] if self.with_input else []
+        res += [preds, self.targets]
+        if decode is not None and preds is not None: res.append(decode(preds))
         if self.with_loss: res.append(self.losses)
         return res
 
