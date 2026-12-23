@@ -143,10 +143,13 @@ class PoolFlatten(nn.Sequential):
 NormType = Enum('NormType', 'Batch BatchZero Weight Spectral Instance InstanceZero')
 
 # %% #e4aa7f8a
+def _nd_layer(prefix, ndim):
+    assert 1 <= ndim <= 3
+    return getattr(nn, f"{prefix}{ndim}d")
+
 def _get_norm(prefix, nf, ndim=2, zero=False, **kwargs):
     "Norm layer with `nf` features and `ndim` initialized depending on `norm_type`."
-    assert 1 <= ndim <= 3
-    bn = getattr(nn, f"{prefix}{ndim}d")(nf, **kwargs)
+    bn = _nd_layer(prefix, ndim)(nf, **kwargs)
     if bn.affine:
         bn.bias.data.fill_(1e-3)
         bn.weight.data.fill_(0. if zero else 1.)
@@ -228,12 +231,6 @@ def init_linear(m, act_func=None, init='auto', bias_std=0.01):
         if init == noop: init = getcallable(act_func, '__default_init__')
     if callable(init): init(m.weight)
 
-# %% #e6800585
-def _conv_func(ndim, transpose=False):
-    "Return the proper conv `ndim` function, potentially `transposed`."
-    assert 1 <= ndim <=3
-    return getattr(nn, f'Conv{"Transpose" if transpose else ""}{ndim}d')
-
 # %% #3e75b25f
 defaults.activation=nn.ReLU
 
@@ -248,7 +245,8 @@ class ConvLayer(nn.Sequential):
         if norm_type in (NormType.Batch, NormType.BatchZero): norm = BatchNorm(nf, ndim, norm_type)
         elif norm_type in (NormType.Instance, NormType.InstanceZero): norm = InstanceNorm(nf, ndim, norm_type)
         if bias is None: bias = norm is None
-        conv = _conv_func(ndim, transpose)(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
+        conv_cls = _nd_layer("ConvTranspose" if transpose else "Conv", ndim)
+        conv = conv_cls(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
         act = None if act_cls is None else act_cls()
         init_linear(conv, act, init=init, bias_std=bias_std)
         if norm_type==NormType.Weight: conv = weight_norm(conv)
@@ -259,20 +257,17 @@ class ConvLayer(nn.Sequential):
 # %% #6d29cf74
 def AdaptiveAvgPool(sz=1, ndim=2):
     "nn.AdaptiveAvgPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"AdaptiveAvgPool{ndim}d")(sz)
+    return _nd_layer("AdaptiveAvgPool", ndim)(sz)
 
 # %% #aba89a55
 def MaxPool(ks=2, stride=None, padding=0, ndim=2, ceil_mode=False):
     "nn.MaxPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"MaxPool{ndim}d")(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
+    return _nd_layer("MaxPool", ndim)(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
 
 # %% #2064935d
 def AvgPool(ks=2, stride=None, padding=0, ndim=2, ceil_mode=False):
     "nn.AvgPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"AvgPool{ndim}d")(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
+    return _nd_layer("AvgPool", ndim)(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
 
 # %% #23f4e092
 def trunc_normal_(x, mean=0., std=1.):
@@ -534,7 +529,7 @@ class TimeDistributed(Module):
         return f'TimeDistributed({self.module})'
 
 # %% #58c329c4
-def swish(x, inplace=False): F.silu(x, inplace=inplace)
+def swish(x, inplace=False): return F.silu(x, inplace=inplace)
 
 # %% #6045af6e
 def mish(x, inplace=False): return F.mish(x, inplace=inplace)

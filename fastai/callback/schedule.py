@@ -69,7 +69,7 @@ def SchedPoly(start, end, power):
 # %% #18507006
 def combine_scheds(pcts, scheds):
     "Combine `scheds` according to `pcts` in one function"
-    assert sum(pcts) == 1.
+    assert math.isclose(sum(pcts), 1.)
     pcts = tensor([0] + L(pcts))
     assert torch.all(pcts >= 0)
     pcts = torch.cumsum(pcts, 0)
@@ -152,10 +152,9 @@ def fit_sgdr(self:Learner, n_cycles, cycle_len, lr_max=None, cycle_mult=2, cbs=N
              start_epoch=0):
     "Fit `self.model` for `n_cycles` of `cycle_len` using SGDR."
     lr_max = _set_lrs(self, lr_max)
-    n_epoch = cycle_len * (cycle_mult**n_cycles-1)//(cycle_mult-1)
-    pcts = [cycle_len * cycle_mult**i / n_epoch for i in range(n_cycles)]
-    scheds = [SchedCos(lr_max, 0) for _ in range(n_cycles)]
-    scheds = {'lr': combine_scheds(pcts, scheds)}
+    lengths = [cycle_len * cycle_mult**i for i in range(n_cycles)]
+    n_epoch = sum(lengths)
+    scheds = {'lr': combine_scheds([n/n_epoch for n in lengths], [SchedCos(lr_max, 0)]*n_cycles)}
     self.fit(n_epoch, cbs=ParamScheduler(scheds)+L(cbs), reset_opt=reset_opt, wd=wd, start_epoch=start_epoch)
 
 # %% #e7a6c562

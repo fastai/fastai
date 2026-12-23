@@ -8,7 +8,7 @@ Docs: https://docs.fast.ai/text/text.core.md"""
 __all__ = ['UNK', 'PAD', 'BOS', 'EOS', 'FLD', 'TK_REP', 'TK_WREP', 'TK_UP', 'TK_MAJ', 'WordTokenizer', 'fn_counter_pkl',
            'fn_lengths_pkl', 'eu_langs', 'SubwordTokenizer', 'spec_add_spaces', 'rm_useless_spaces', 'replace_rep',
            'replace_wrep', 'fix_html', 'replace_all_caps', 'replace_maj', 'lowercase', 'replace_space', 'BaseTokenizer',
-           'SpacyTokenizer', 'TokenizeWithRules', 'tokenize1', 'parallel_tokenize', 'tokenize_folder', 'tokenize_files',
+           'SpacyTokenizer', 'TokenizeWithRules', 'tokenize1', 'parallel_tokenize', 'tokenize_files', 'tokenize_folder',
            'tokenize_texts', 'tokenize_df', 'tokenize_csv', 'load_tokenized_csv', 'Tokenizer', 'SentencePieceTokenizer']
 
 # %% #632f4956
@@ -184,21 +184,21 @@ fn_counter_pkl = 'counter.pkl'
 fn_lengths_pkl = 'lengths.pkl'
 
 # %% #5406c366
-def _tokenize_files(func, files, path, output_dir=None, output_names=None, n_workers=defaults.cpus, rules=None, tok=None,
+def tokenize_files(files, path, output_dir, output_names=None, *, n_workers=defaults.cpus, rules=None, tok=None,
                    encoding='utf8', skip_if_exists=False):
     "Tokenize text `files` in parallel using `n_workers`"
     if tok is None: tok = WordTokenizer()
-    output_dir = Path(ifnone(output_dir, path.parent/f'{path.name}_tok'))
+    output_dir = Path(output_dir)
     if skip_if_exists and (output_dir/fn_counter_pkl).exists(): return output_dir
     output_dir.mkdir(exist_ok=True)
-    if output_names is None: output_names = L(output_dir/f.relative_to(path) for f in files)
     rules = partial(Path.read_text, encoding=encoding) + L(ifnone(rules, defaults.text_proc_rules.copy()))
 
     lengths,counter = {},Counter()
     for i,tok in parallel_tokenize(files, tok, rules, n_workers=n_workers):
-        out = func(i,output_dir)
+        rel = files[i].relative_to(path)
+        out = output_dir/(rel if output_names is None else output_names[i])
         out.mk_write(' '.join(tok), encoding=encoding)
-        lengths[str(files[i].relative_to(path))] = len(tok)
+        lengths[str(rel)] = len(tok)
         counter.update(tok)
 
     save_pickle(output_dir/fn_lengths_pkl, lengths)
@@ -206,21 +206,13 @@ def _tokenize_files(func, files, path, output_dir=None, output_names=None, n_wor
     return output_dir
 
 # %% #6b5f0975
-@delegates(_tokenize_files)
+@delegates(tokenize_files, but=['output_names'])
 def tokenize_folder(path, extensions=None, folders=None, output_dir=None, skip_if_exists=True, **kwargs):
     "Tokenize text files in `path` in parallel using `n_workers`"
     path,extensions = Path(path),ifnone(extensions, ['.txt'])
     files = get_files(path, extensions=extensions, recurse=True, folders=folders)
-    def _f(i,output_dir): return output_dir/files[i].relative_to(path)
-    return _tokenize_files(_f, files, path, skip_if_exists=skip_if_exists, **kwargs)
-
-# %% #429353d7
-@delegates(_tokenize_files)
-def tokenize_files(files, path, output_dir, output_names=None, **kwargs):
-    "Tokenize text `files` in parallel using `n_workers`"
-    if output_names is None: output_names = L(output_dir/f.relative_to(path) for f in files)
-    def _f(i,output_dir): return output_dir/output_names[i]
-    return _tokenize_files(_f, files, path, output_dir=output_dir, **kwargs)
+    if output_dir is None: output_dir = path.parent/f'{path.name}_tok'
+    return tokenize_files(files, path, output_dir, skip_if_exists=skip_if_exists, **kwargs)
 
 # %% #6e2d7f7a
 def _join_texts(df, mark_fields):

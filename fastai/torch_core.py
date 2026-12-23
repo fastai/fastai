@@ -736,25 +736,20 @@ def distrib_barrier():
     "Place a synchronization barrier in distributed training"
     if num_distrib() > 1 and torch.distributed.is_initialized(): torch.distributed.barrier()
 
-# %% #564460b2
-# Saving arrays requires pytables - optional dependency
-try: import tables
-except: pass
-
-# %% #551d57b7
-def _comp_filter(lib='lz4',lvl=3): return tables.Filters(complib=f'blosc:{lib}', complevel=lvl)
-
 # %% #ce09bac5
 @patch
 def save_array(p:Path, o, complib='lz4', lvl=3):
-    "Save numpy array to a compressed `pytables` file, using compression level `lvl`"
+    "Save a NumPy array or tensor with PyTables at compression level `lvl`."
+    import tables
     if isinstance(o,Tensor): o = to_np(o)
-    with tables.open_file(p, mode='w', filters=_comp_filter(lib=complib,lvl=lvl)) as f: f.create_carray('/', 'data', obj=o)
+    filters = tables.Filters(complib=f'blosc:{complib}', complevel=lvl)
+    with tables.open_file(p, mode='w', filters=filters) as f: f.create_carray('/', 'data', obj=o)
 
 # %% #02c5a861
 @patch
 def load_array(p:Path):
-    "Save numpy array to a `pytables` file"
+    "Load a NumPy array saved by `Path.save_array` with PyTables."
+    import tables
     with tables.open_file(p, 'r') as f: return f.root.data.read()
 
 # %% #0b1e9072
