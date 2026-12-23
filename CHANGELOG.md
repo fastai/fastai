@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.2
+
+### Bug Fixes
+
+- Fix refitting FillMissing on a new dataset ([#4230](https://github.com/fastai/fastai/pull/4230)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.1
 
 ### Bug Fixes
