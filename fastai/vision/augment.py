@@ -540,14 +540,19 @@ def mask_tensor(
 
 # %% #ad5b7f65
 def _draw_mask(x, def_draw, draw=None, p=0.5, neutral=0., batch=False):
-    "Creates mask_tensor based on `x` with `neutral` with probability `1-p`. "
-    if draw is None: draw=def_draw
-    if callable(draw): res=draw(x)
+    "Draw one value per image, replacing it with `neutral` with probability `1-p`."
+    n = x.size(0)
+    if draw is None: draw = def_draw
+    if callable(draw): res = draw(x)
     elif is_listy(draw):
-        assert len(draw)>=x.size(0)
-        res = tensor(draw[:x.size(0)], dtype=x.dtype, device=x.device)
-    else: res = x.new_zeros(x.size(0)) + draw
+        assert len(draw)>=n
+        res = tensor(draw[:n], dtype=x.dtype, device=x.device)
+    else: res = x.new_zeros(n) + draw
     return TensorBase(mask_tensor(res, p=p, neutral=neutral, batch=batch))
+
+def _uniform(x, low, high, batch):
+    if batch: return x.new_zeros(x.size(0)) + random.uniform(low, high)
+    return x.new_empty(x.size(0)).uniform_(low, high)
 
 # %% #4cc16090
 def affine_mat(*ms):
@@ -634,9 +639,10 @@ def dihedral_mat(
     batch:bool=False # Apply identical dihedral to entire batch
 ):
     "Return a random dihedral matrix"
-    def _def_draw(x):   return torch.randint(0,8, (x.size(0),), device=x.device)
-    def _def_draw_b(x): return random.randint(0,7) + x.new_zeros((x.size(0),)).long()
-    idx = _draw_mask(x, _def_draw_b if batch else _def_draw, draw=draw, p=p, batch=batch).long()
+    def _def_draw(x):
+        if batch: return x.new_full((x.size(0),), random.randint(0,7), dtype=torch.long)
+        return torch.randint(0,8, (x.size(0),), device=x.device)
+    idx = _draw_mask(x, _def_draw, draw=draw, p=p, batch=batch).long()
     xs = tensor([1,-1,1,-1,-1,1,1,-1], device=x.device).gather(0, idx)
     ys = tensor([1,1,-1,1,-1,-1,1,-1], device=x.device).gather(0, idx)
     m0 = tensor([1,1,1,0,1,0,0,0], device=x.device).gather(0, idx)
@@ -694,9 +700,8 @@ def rotate_mat(
     batch:bool=False # Apply identical rotate to entire batch
 ):
     "Return a random rotation matrix with `max_deg` and `p`"
-    def _def_draw(x):   return x.new_empty(x.size(0)).uniform_(-max_deg, max_deg)
-    def _def_draw_b(x): return x.new_zeros(x.size(0)) + random.uniform(-max_deg, max_deg)
-    thetas = _draw_mask(x, _def_draw_b if batch else _def_draw, draw=draw, p=p, batch=batch) * math.pi/180
+    def _def_draw(x): return _uniform(x, -max_deg, max_deg, batch)
+    thetas = _draw_mask(x, _def_draw, draw=draw, p=p, batch=batch) * math.pi/180
     return affine_mat(thetas.cos(), thetas.sin(), t0(thetas),  # chkstyle: ignore-node
                      -thetas.sin(), thetas.cos(), t0(thetas))
 
@@ -742,13 +747,10 @@ def zoom_mat(
     batch:bool=False # Apply identical zoom to entire batch
 ):
     "Return a random zoom matrix with `max_zoom` and `p`"
-    def _def_draw(x):       return x.new_empty(x.size(0)).uniform_(min_zoom, max_zoom)
-    def _def_draw_b(x):     return x.new_zeros(x.size(0)) + random.uniform(min_zoom, max_zoom)
-    def _def_draw_ctr(x):   return x.new_empty(x.size(0)).uniform_(0,1)
-    def _def_draw_ctr_b(x): return x.new_zeros(x.size(0)) + random.uniform(0,1)
-    assert(min_zoom<=max_zoom)
-    s = 1/_draw_mask(x, _def_draw_b if batch else _def_draw, draw=draw, p=p, neutral=1., batch=batch)
-    def_draw_c = _def_draw_ctr_b if batch else _def_draw_ctr
+    assert min_zoom<=max_zoom
+    def _def_draw(x): return _uniform(x, min_zoom, max_zoom, batch)
+    def def_draw_c(x): return _uniform(x, 0, 1, batch)
+    s = 1/_draw_mask(x, _def_draw, draw=draw, p=p, neutral=1., batch=batch)
     col_pct = _draw_mask(x, def_draw_c, draw=draw_x, p=1., batch=batch)
     row_pct = _draw_mask(x, def_draw_c, draw=draw_y, p=1., batch=batch)
     col_c = (1-s) * (2*col_pct - 1)
@@ -826,11 +828,8 @@ def apply_perspective(
 class _WarpCoord():
     def __init__(self, magnitude=0.2, p=0.5, draw_x=None, draw_y=None, batch=False):
         store_attr()
-        self.coeffs = None
 
-    def _def_draw(self, x):
-        if not self.batch: return x.new_empty(x.size(0)).uniform_(-self.magnitude, self.magnitude)
-        return x.new_zeros(x.size(0)) + random.uniform(-self.magnitude, self.magnitude)
+    def _def_draw(self, x): return _uniform(x, -self.magnitude, self.magnitude, self.batch)
 
     def before_call(self, x):
         x_t = _draw_mask(x, self._def_draw, self.draw_x, p=self.p, batch=self.batch)
@@ -922,14 +921,19 @@ class LightingTfm(SpaceTfm):
         super().__init__(fs, TensorImage.lighting, **kwargs)
 
 # %% #2ca4c6dd
-class _BrightnessLogit():
+def _log_uniform(x, maximum, batch):
+    low = math.log(1-maximum)
+    return _uniform(x, low, -low, batch).exp()
+
+class _LightingDraw:
+    neutral = 1.
     def __init__(self, max_lighting=0.2, p=0.75, draw=None, batch=False): store_attr()
+    def _def_draw(self, x): return _log_uniform(x, self.max_lighting, self.batch)
+    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, self.draw, self.p, self.neutral, self.batch)
 
-    def _def_draw(self, x):
-        if not self.batch: return x.new_empty(x.size(0)).uniform_(0.5*(1-self.max_lighting), 0.5*(1+self.max_lighting))
-        return x.new_zeros(x.size(0)) + random.uniform(0.5*(1-self.max_lighting), 0.5*(1+self.max_lighting))
-
-    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, draw=self.draw, p=self.p, neutral=0.5, batch=self.batch)
+class _BrightnessLogit(_LightingDraw):
+    neutral = 0.5
+    def _def_draw(self, x): return _uniform(x, 0.5*(1-self.max_lighting), 0.5*(1+self.max_lighting), self.batch)
 
     def __call__(self, x): return x.add_(logit(self.change[:,None,None,None]))
 
@@ -954,16 +958,7 @@ class Brightness(LightingTfm):
         super().__init__(_BrightnessLogit(max_lighting, p, draw, batch))
 
 # %% #db1cb711
-class _ContrastLogit():
-    def __init__(self, max_lighting=0.2, p=0.75, draw=None, batch=False): store_attr()
-
-    def _def_draw(self, x):
-        if not self.batch: res = x.new_empty(x.size(0)).uniform_(math.log(1-self.max_lighting), -math.log(1-self.max_lighting))
-        else: res = x.new_zeros(x.size(0)) + random.uniform(math.log(1-self.max_lighting), -math.log(1-self.max_lighting))
-        return torch.exp(res)
-
-    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, draw=self.draw, p=self.p, neutral=1., batch=self.batch)
-
+class _ContrastLogit(_LightingDraw):
     def __call__(self, x): return x.mul_(self.change[:,None,None,None])
 
 # %% #01929d72
@@ -992,16 +987,7 @@ def grayscale(x):
     return (x*torch.tensor([0.2989,0.5870,0.1140],device=x.device)[...,None,None]).sum(1)[:,None]
 
 # %% #52e50a03
-class _SaturationLogit():
-    def __init__(self, max_lighting=0.2, p=0.75, draw=None, batch=False): store_attr()
-
-    def _def_draw(self, x):
-        if not self.batch: res = x.new_empty(x.size(0)).uniform_(math.log(1-self.max_lighting), -math.log(1-self.max_lighting))
-        else: res = x.new_zeros(x.size(0)) + random.uniform(math.log(1-self.max_lighting), -math.log(1-self.max_lighting))
-        return torch.exp(res)
-
-    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, draw=self.draw, p=self.p, neutral=1., batch=self.batch)
-
+class _SaturationLogit(_LightingDraw):
     def __call__(self, x):
         #interpolate between grayscale and original in-place
         gs = grayscale(x)
@@ -1092,15 +1078,10 @@ class HSVTfm(SpaceTfm):
     def __init__(self, fs, **kwargs): super().__init__(fs, TensorImage.hsv, **kwargs)
 
 # %% #21afea61
-class _Hue():
+class _Hue(_LightingDraw):
+    neutral = 0.
     def __init__(self, max_hue=0.1, p=0.75, draw=None, batch=False): store_attr()
-
-    def _def_draw(self, x):
-        if not self.batch: res = x.new_empty(x.size(0)).uniform_(math.log(1-self.max_hue), -math.log(1-self.max_hue))
-        else: res = x.new_zeros(x.size(0)) + random.uniform(math.log(1-self.max_hue), -math.log(1-self.max_hue))
-        return torch.exp(res)
-
-    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, draw=self.draw, p=self.p, neutral=0., batch=self.batch)
+    def _def_draw(self, x): return _log_uniform(x, self.max_hue, self.batch)
 
     def __call__(self, x):
         h,s,v = x.unbind(1)

@@ -53,6 +53,9 @@ class SequentialRNN(nn.Sequential):
         for c in self.children(): getcallable(c, 'reset')()
 
 # %% #fe7a2e72
+def _text_config(config, drop_mult):
+    return {k:v*drop_mult if k.endswith('_p') else v for k,v in config.items()}
+
 def get_language_model(
     arch, # Function or class that can generate a language model architecture
     vocab_sz:int, # Size of the vocabulary
@@ -61,11 +64,9 @@ def get_language_model(
 ) -> SequentialRNN: # Language model with `arch` encoder and linear decoder
     "Create a language model from `arch` and its `config`."
     meta = _model_meta[arch]
-    config = ifnone(config, meta['config_lm']).copy()
-    for k in config.keys():
-        if k.endswith('_p'): config[k] *= drop_mult
+    config = _text_config(ifnone(config, meta['config_lm']), drop_mult)
     tie_weights,output_p,out_bias = map(config.pop, ['tie_weights', 'output_p', 'out_bias'])
-    init = config.pop('init') if 'init' in config else None
+    init = config.pop('init', None)
     encoder = arch(vocab_sz, **config)
     enc = encoder.encoder if tie_weights else None
     decoder = LinearDecoder(vocab_sz, config[meta['hid_name']], output_p, tie_encoder=enc, bias=out_bias)
@@ -157,18 +158,14 @@ def get_text_classifier(
     max_len:int=72*20, # Maximal output length for `SentenceEncoder`
     y_range:tuple=None # Tuple of (low, high) output value bounds
 ):
-    "Create a text classifier from `arch` and its `config`, maybe `pretrained`"
+    "Create a text classifier from `arch` and its `config`"
     meta = _model_meta[arch]
-    cfg = meta['config_clas'].copy()
-    cfg.update(ifnone(config, {}))
-    config = cfg
-    for k in config.keys():
-        if k.endswith('_p'): config[k] *= drop_mult
+    config = _text_config(meta['config_clas'] | ifnone(config, {}), drop_mult)
     if lin_ftrs is None: lin_ftrs = [50]
     if ps is None:  ps = [0.1]*len(lin_ftrs)
     layers = [config[meta['hid_name']] * 3] + lin_ftrs + [n_class]
     ps = [config.pop('output_p')] + ps
-    init = config.pop('init') if 'init' in config else None
+    init = config.pop('init', None)
     encoder = SentenceEncoder(seq_len, arch(vocab_sz, **config), pad_idx=pad_idx, max_len=max_len)
     model = SequentialRNN(encoder, PoolingLinearClassifier(layers, ps, bptt=seq_len, y_range=y_range))
     return model if init is None else model.apply(init)

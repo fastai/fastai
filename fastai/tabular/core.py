@@ -77,39 +77,32 @@ def cont_cat_split(df, max_card=20, dep_var=None):
     return cont_names, cat_names
 
 # %% #9a3b6c97
+_shrink_types = {'int': [np.iinfo(t) for t in (np.int8, np.int16, np.int32, np.int64)],
+                 'uint': [np.iinfo(t) for t in (np.uint8, np.uint16, np.uint32, np.uint64)],
+                 'float': [np.finfo(t) for t in (np.float32, np.float64, np.longdouble)]}
+
 def df_shrink_dtypes(df, skip=[], obj2cat=True, int2uint=False):
     "Return any possible smaller data types for DataFrame columns. Allows `object`->`category`, `int`->`uint`, and exclusion."
-
-    # 1: Build column filter and typemap
-    excl_types, skip = {'category','datetime64[ns]','bool'}, set(skip)
-
-    typemap = {'int'   : [(np.dtype(x), np.iinfo(x).min, np.iinfo(x).max) for x in (np.int8, np.int16, np.int32, np.int64)],
-               'uint'  : [(np.dtype(x), np.iinfo(x).min, np.iinfo(x).max) for x in (np.uint8, np.uint16, np.uint32, np.uint64)],
-               'float' : [(np.dtype(x), np.finfo(x).min, np.finfo(x).max) for x in (np.float32, np.float64, np.longdouble)]
-              }
-    if obj2cat: typemap['object'] = typemap['str'] = 'category'
-    else:       excl_types.update({'object', 'str'})
-
-    new_dtypes = {}
-    exclude = lambda dt: dt[1].name not in excl_types and dt[0] not in skip
-
-    for c, old_t in filter(exclude, df.dtypes.items()):
-        t = next((v for k,v in typemap.items() if old_t.name.startswith(k)), None)
-
-        if isinstance(t, list): # Find the smallest type that fits
-            if int2uint and t==typemap['int'] and df[c].min() >= 0: t=typemap['uint']
-            new_t = next((r[0] for r in t if r[1]<=df[c].min() and r[2]>=df[c].max()), None)
-            if new_t and new_t == old_t: new_t = None
-        else: new_t = t if isinstance(t, str) else None
-
-        if new_t: new_dtypes[c] = new_t
+    new_dtypes,skip = {},set(skip)
+    for c,dt in df.dtypes.items():
+        if c in skip: continue
+        if dt.name.startswith(('object','str')):
+            if obj2cat: new_dtypes[c] = 'category'
+            continue
+        family = next((k for k in _shrink_types if dt.name.startswith(k)), None)
+        if not family: continue
+        lo,hi = df[c].min(),df[c].max()
+        if int2uint and family=='int' and lo>=0: family = 'uint'
+        for t in _shrink_types[family]:
+            if t.min<=lo and hi<=t.max:
+                if t.dtype!=dt: new_dtypes[c] = t.dtype
+                break
     return new_dtypes
 
 # %% #a97f5143
 def df_shrink(df, skip=[], obj2cat=True, int2uint=False):
     "Reduce DataFrame memory usage, by casting to smaller types returned by `df_shrink_dtypes()`."
-    dt = df_shrink_dtypes(df, skip, obj2cat=obj2cat, int2uint=int2uint)
-    return df.astype(dt)
+    return df.astype(df_shrink_dtypes(df, skip, obj2cat, int2uint))
 
 # %% #d3046984
 class _TabIloc:
@@ -131,8 +124,8 @@ class Tabular(CollBase, GetAttr, FilteredBase):
         do_setup=True, device=None, inplace=False, reduce_memory=True):
         if inplace and splits is not None and pd.options.mode.chained_assignment is not None:
             warn("Using inplace with splits will trigger a pandas error. Set `pd.options.mode.chained_assignment=None` to avoid it.")
-        if not inplace: df = df.copy()
         if reduce_memory: df = df_shrink(df)
+        elif not inplace: df = df.copy()
         if splits is not None: df = df.iloc[sum(splits, [])]
         self.dataloaders = delegates(self._dl_type.__init__)(self.dataloaders)
         super().__init__(df)
@@ -208,9 +201,7 @@ class TabularProc(InplaceTransform, DisplayedTransform):
     train_setup = True
 
 # %% #87389d74
-def _apply_cats (voc, add, c):
-    if not (hasattr(c, 'dtype') and isinstance(c.dtype, CategoricalDtype)): return pd.Categorical(c, categories=voc[c.name][add:]).codes+add
-    return c.cat.codes+add #if is_categorical_dtype(c) else c.map(voc[c.name].o2i)
+def _apply_cats(voc, add, c): return pd.Categorical(c).set_categories(voc[c.name][add:]).codes+add
 def _decode_cats(voc, c): return c.map(dict(enumerate(voc[c.name].items)))
 
 # %% #958b9760

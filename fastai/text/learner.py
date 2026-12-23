@@ -285,11 +285,10 @@ def show_results(x: TensorText, y, samples, outs, ctxs=None, max_n=10, trunc_at=
 # %% #7b7db930
 @dispatch
 def plot_top_losses(x: TensorText, y:TensorCategory, samples, outs, raws, losses, trunc_at=150, **kwargs):
-    rows = get_empty_df(len(samples))
-    samples = L((s[0].truncate(trunc_at),*s[1:]) for s in samples)
-    for i,l in enumerate(['input', 'target']):
-        rows = [b.show(ctx=c, label=l, **kwargs) for b,c in zip(samples.itemgot(i),rows)]
-    outs = L(o + (TitledFloat(r.max().item()), TitledFloat(l.item())) for o,r,l in zip(outs, raws, losses))
-    for i,l in enumerate(['predicted', 'probability', 'loss']):
-        rows = [b.show(ctx=c, label=l, **kwargs) for b,c in zip(outs.itemgot(i),rows)]
+    rows = []
+    for ctx,sample,out,raw,loss in zip(get_empty_df(len(samples)),samples,outs,raws,losses):
+        fields = dict(input=sample[0].truncate(trunc_at), target=sample[1], predicted=out[0],
+            probability=TitledFloat(raw.max().item()), loss=TitledFloat(loss.item()))
+        for label,value in fields.items(): ctx = value.show(ctx=ctx, label=label, **kwargs)
+        rows.append(ctx)
     display_df(pd.DataFrame(rows))
