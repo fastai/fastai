@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.3
+
+### Bug Fixes
+
+- Fix tabular category codes, token output paths, equal-length SGDR cycles and swish ([#4231](https://github.com/fastai/fastai/pull/4231)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.2
 
 ### Bug Fixes
