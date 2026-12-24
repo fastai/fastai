@@ -671,22 +671,21 @@ add_docs(Learner,
 @patch
 def tta(self:Learner, ds_idx=1, dl=None, n=4, item_tfms=None, batch_tfms=None, beta=0.25, use_max=False):
     "Return predictions on the `ds_idx` dataset or `dl` using Test Time Augmentation"
-    if dl is None: dl = self.dls[ds_idx].new(shuffled=False, drop_last=False)
+    if dl is None: dl = self.dls[ds_idx].new(shuffle=False, drop_last=False)
     if item_tfms is not None or batch_tfms is not None: dl = dl.new(after_item=item_tfms, after_batch=batch_tfms)
     try:
         self(_before_epoch)
         with dl.dataset.set_split_idx(0), self.no_mbar():
-            if hasattr(self,'progress'): self.progress.mbar = master_bar(list(range(n)))
+            epochs = range(n)
+            if hasattr(self, 'progress'): epochs = self.progress.mbar = master_bar(epochs)
             aug_preds = []
-            for i in self.progress.mbar if hasattr(self,'progress') else range(n):
-                self.epoch = i #To keep track of progress on mbar since the progress callback will use self.epoch
-                aug_preds.append(self.get_preds(dl=dl, inner=True)[0][None])
-        aug_preds = torch.cat(aug_preds)
-        aug_preds = aug_preds.max(0)[0] if use_max else aug_preds.mean(0)
+            # Progress callbacks use self.epoch to track the augmented passes.
+            for self.epoch in epochs: aug_preds.append(self.get_preds(dl=dl, inner=True)[0])
         self.epoch = n
         with dl.dataset.set_split_idx(1): preds,targs = self.get_preds(dl=dl, inner=True)
     finally: self(event.after_fit)
 
-    if use_max: return torch.stack([preds, aug_preds], 0).max(0)[0],targs
-    preds = (aug_preds,preds) if beta is None else torch.lerp(aug_preds, preds, beta)
+    if use_max: return torch.stack([*aug_preds, preds]).amax(0),targs
+    avg = torch.stack(aug_preds).mean(0)
+    preds = (avg,preds) if beta is None else torch.lerp(avg, preds, beta)
     return preds,targs

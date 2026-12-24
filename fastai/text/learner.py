@@ -172,22 +172,20 @@ class TextLearner(Learner):
 # %% #190b6e63
 def decode_spec_tokens(tokens):
     "Decode the special tokens in `tokens`"
-    new_toks,rule,arg = [],None,None
+    new_toks,case,rep,n = [],None,None,None
     for t in tokens:
-        if t in [TK_MAJ, TK_UP, TK_REP, TK_WREP]: rule = t
-        elif rule is None: new_toks.append(t)
-        elif rule == TK_MAJ:
-            new_toks.append(t[:1].upper() + t[1:].lower())
-            rule = None
-        elif rule == TK_UP:
-            new_toks.append(t.upper())
-            rule = None
-        elif arg is None:
-            try:    arg = int(t)
-            except: rule = None
+        if t in (TK_REP, TK_WREP): rep,n = t,None
+        elif t in (TK_MAJ, TK_UP): case = t
+        elif rep and n is None:
+            try: n = int(t)
+            except ValueError: rep = None
         else:
-            if rule == TK_REP: new_toks.append(t * arg)
-            else:              new_toks += [t] * arg
+            if case == TK_MAJ: t = t[:1].upper() + t[1:].lower()
+            elif case == TK_UP: t = t.upper()
+            if rep == TK_REP: new_toks.append(t * n)
+            elif rep == TK_WREP: new_toks.extend([t] * n)
+            else: new_toks.append(t)
+            case = rep = None
     return new_toks
 
 # %% #28e49a78

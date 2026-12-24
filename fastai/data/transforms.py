@@ -168,16 +168,15 @@ def ColSplitter(col='is_valid', on=None):
 
 # %% #852f4963
 def RandomSubsetSplitter(train_sz, valid_sz, seed=None):
-    "Take randoms subsets of `splits` with `train_sz` and `valid_sz`"
+    "Sample the fractions `train_sz` and `valid_sz` of the input without overlap."
     assert 0 < train_sz < 1
     assert 0 < valid_sz < 1
     assert train_sz + valid_sz <= 1.
+    split = RandomSplitter(train_sz, seed)
 
     def _inner(o):
-        if seed is not None: torch.manual_seed(seed)
-        train_len,valid_len = int(len(o)*train_sz),int(len(o)*valid_sz)
-        idxs = L(list(torch.randperm(len(o)).numpy()))
-        return idxs[:train_len],idxs[train_len:train_len+valid_len]
+        rest,train = split(o)
+        return train,rest[:int(len(o)*valid_sz)]
     return _inner
 
 # %% #a6837f91

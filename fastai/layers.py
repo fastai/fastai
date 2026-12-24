@@ -24,20 +24,17 @@ from torch.nn.utils import weight_norm, spectral_norm
 # %% #ce863de4
 def module(*flds, **defaults):
     "Decorator to create an `nn.Module` using `f` as `forward` method"
-    pa = [inspect.Parameter(o, inspect.Parameter.POSITIONAL_OR_KEYWORD) for o in flds]
-    pb = [inspect.Parameter(k, inspect.Parameter.POSITIONAL_OR_KEYWORD, default=v)
-          for k,v in defaults.items()]
-    params = pa+pb
-    all_flds = [*flds,*defaults.keys()]
+    fields = [*flds, *defaults]
+    P = inspect.Parameter
+    params = [P(k, P.POSITIONAL_OR_KEYWORD, default=defaults.get(k, P.empty)) for k in fields]
 
     def _f(f):
         class c(nn.Module):
             def __init__(self, *args, **kwargs):
                 super().__init__()
-                for i,o in enumerate(args): kwargs[all_flds[i]] = o
-                kwargs = merge(defaults,kwargs)
-                for k,v in kwargs.items(): setattr(self,k,v)
-            __repr__ = basic_repr(all_flds)
+                for i,o in enumerate(args): kwargs[fields[i]] = o
+                for k,v in (defaults | kwargs).items(): setattr(self,k,v)
+            __repr__ = basic_repr(fields)
             forward = f
         c.__signature__ = inspect.Signature(params)
         c.__name__ = c.__qualname__ = f.__name__
