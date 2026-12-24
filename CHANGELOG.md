@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.4
+
+### Bug Fixes
+
+- Fix text repetition decoding, TTA ordering and classifier head construction ([#4234](https://github.com/fastai/fastai/pull/4234)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.3
 
 ### Bug Fixes
