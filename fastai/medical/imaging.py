@@ -170,27 +170,16 @@ class PILCTScan(PILBase): _open_args,_tensor_cls,_show_args = {},TensorCTScan,Te
 # %% #b7ae0b37
 @patch
 @delegates(show_image)
-def show(self:DcmDataset, scale=True, cmap=plt.cm.bone, min_px=-1100, max_px=None, **kwargs):
-    "Display a normalized dicom image by default"
-    px = (self.windowed(*scale) if isinstance(scale,tuple)
-          else self.hist_scaled(min_px=min_px,max_px=max_px,brks=scale) if isinstance(scale,(ndarray,Tensor))
-          else self.hist_scaled(min_px=min_px,max_px=max_px) if scale
-          else self.scaled_px)
-    show_image(px, cmap=cmap, **kwargs)
-
-# %% #b18d4c1a
-@patch
 def show(self:DcmDataset, frames=1, scale=True, cmap=plt.cm.bone, min_px=-1100, max_px=None, **kwargs):
-    "Adds functionality to view dicom images where each file may have more than 1 frame"
-    px = (self.windowed(*scale) if isinstance(scale,tuple)
-          else self.hist_scaled(min_px=min_px,max_px=max_px,brks=scale) if isinstance(scale,(ndarray,Tensor))
-          else self.hist_scaled(min_px=min_px,max_px=max_px) if scale
-          else self.scaled_px)
+    "Display the first `frames` DICOM images, normalized by default."
+    if isinstance(scale, tuple): px = self.windowed(*scale)
+    elif isinstance(scale, (ndarray, Tensor)): px = self.hist_scaled(scale, min_px, max_px)
+    elif scale: px = self.hist_scaled(min_px=min_px, max_px=max_px)
+    else: px = self.scaled_px
+
     if px.ndim > 2:
-        gh=[]
-        p = px.shape; print(f'{p[0]} frames per file')
-        for i in range(frames): u = px[i]; gh.append(u)
-        show_images(gh, **kwargs)
+        print(f'{len(px)} frames per file')
+        show_images([px[i] for i in range(frames)], **kwargs)
     else: show_image(px, cmap=cmap, **kwargs)
 
 # %% #9ec9fc42
