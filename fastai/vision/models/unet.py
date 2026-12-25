@@ -20,7 +20,7 @@ def _get_sz_change_idxs(sizes):
 
 # %% #e499d022
 class UnetBlock(Module):
-    "A quasi-UNet block, using `PixelShuffle_ICNR upsampling`."
+    "Upsample with `PixelShuffle_ICNR` and combine the result with a skip connection. `nf` is the output channel count."
     @delegates(ConvLayer.__init__)
     def __init__(self, up_in_c, x_in_c, hook, final_div=True, blur=False, act_cls=defaults.activation,
                  self_attention=False, init=nn.init.kaiming_normal_, norm_type=None, **kwargs):
@@ -28,7 +28,7 @@ class UnetBlock(Module):
         self.shuf = PixelShuffle_ICNR(up_in_c, up_in_c//2, blur=blur, act_cls=act_cls, norm_type=norm_type)
         self.bn = BatchNorm(x_in_c)
         ni = up_in_c//2 + x_in_c
-        nf = ni if final_div else ni//2
+        self.nf = nf = ni if final_div else ni//2
         self.conv1 = ConvLayer(ni, nf, act_cls=act_cls, norm_type=norm_type, **kwargs)
         self.conv2 = ConvLayer(nf, nf, act_cls=act_cls, norm_type=norm_type,
                                xtra=SelfAttention(nf) if self_attention else None, **kwargs)
@@ -62,25 +62,21 @@ class DynamicUnet(SequentialEx):
         sizes = model_sizes(encoder, size=img_size)
         sz_chg_idxs = list(reversed(_get_sz_change_idxs(sizes)))
         self.sfs = hook_outputs([encoder[i] for i in sz_chg_idxs], detach=False)
-        x = dummy_eval(encoder, img_size).detach()
 
         ni = sizes[-1][1]
         middle_conv = nn.Sequential(ConvLayer(ni, ni*2, act_cls=act_cls, norm_type=norm_type, **kwargs),
                                     ConvLayer(ni*2, ni, act_cls=act_cls, norm_type=norm_type, **kwargs)).eval()
-        x = middle_conv(x)
         layers = [encoder, BatchNorm(ni), nn.ReLU(), middle_conv]
 
         for i,idx in enumerate(sz_chg_idxs):
             not_final = i!=len(sz_chg_idxs)-1
-            up_in_c, x_in_c = int(x.shape[1]), int(sizes[idx][1])
             do_blur = blur and (not_final or blur_final)
             sa = self_attention and (i==len(sz_chg_idxs)-3)
-            unet_block = UnetBlock(up_in_c, x_in_c, self.sfs[i], final_div=not_final, blur=do_blur, self_attention=sa,
+            unet_block = UnetBlock(ni, sizes[idx][1], self.sfs[i], final_div=not_final, blur=do_blur, self_attention=sa,
                                    act_cls=act_cls, init=init, norm_type=norm_type, **kwargs).eval()
             layers.append(unet_block)
-            x = unet_block(x)
+            ni = unet_block.nf
 
-        ni = x.shape[1]
         if img_size != sizes[0][-2:]: layers.append(PixelShuffle_ICNR(ni, act_cls=act_cls, norm_type=norm_type))
         layers.append(ResizeToOrig())
         if last_cross:
