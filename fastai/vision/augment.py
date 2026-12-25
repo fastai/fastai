@@ -570,8 +570,7 @@ def flip_mat(
     batch:bool=False # Apply identical flip to entire batch
 ):
     "Return a random flip matrix"
-    def _def_draw(x): return x.new_ones(x.size(0))
-    mask = x.new_ones(x.size(0)) - 2*_draw_mask(x, _def_draw, draw=draw, p=p, batch=batch)
+    mask = 1 - 2*_draw_mask(x, 1, draw=draw, p=p, batch=batch)
     return affine_mat(mask,     t0(mask), t0(mask),  # chkstyle: ignore-node
                       t0(mask), t1(mask), t0(mask))
 

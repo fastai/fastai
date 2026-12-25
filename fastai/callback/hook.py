@@ -91,15 +91,17 @@ def model_sizes(m, size=(64,64)):
 
 # %% #c4e83e37
 def num_features_model(m):
-    "Return the number of output features for `m`."
-    sz,ch_in = 32,in_channels(m)
-    while True:
-        #Trying for a few sizes in case the model requires a big input size.
-        try:
-            return model_sizes(m, (sz,sz))[-1][1]
-        except Exception as e:
-            sz *= 2
-            if sz > 2048: raise e
+    "Return the output channel count for `m` without changing its modules' training flags."
+    modes = [(o, o.training) for o in m.modules()]
+    sz = 32
+    try:
+        while True:
+            try: return dummy_eval(m, (sz,sz)).shape[1]
+            except Exception:
+                if sz >= 2048: raise
+                sz *= 2
+    finally:
+        for o,training in modes: o.training = training
 
 # %% #aeaa55a9
 def has_params(m):
