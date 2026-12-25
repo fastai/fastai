@@ -156,8 +156,9 @@ model_meta = {
 # %% #29486430
 def add_head(body, nf, n_out, init=nn.init.kaiming_normal_, head=None, concat_pool=True, pool=True,
                 lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None):
-    "Add a head to a vision body"
+    "Add a head to a vision body. Pass `nf=None` to infer the feature count when building a default head."
     if head is None:
+        if nf is None: nf = num_features_model(body)
         head = create_head(nf, n_out, concat_pool=concat_pool, pool=pool,
                            lin_ftrs=lin_ftrs, ps=ps, first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range)
     model = nn.Sequential(body, head)
@@ -179,8 +180,7 @@ def create_vision_model(arch, n_out, pretrained=True, weights=None, cut=None, n_
                         concat_pool=True, pool=True, lin_ftrs=None, ps=0.5, first_bn=True, bn_final=False, lin_first=False, y_range=None):
     "Create custom vision architecture"
     body = _create_vision_body(arch, pretrained, weights, n_in, cut)
-    nf = num_features_model(nn.Sequential(*body.children())) if custom_head is None else None
-    return add_head(body, nf, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=pool,
+    return add_head(body, None, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=pool,
                     lin_ftrs=lin_ftrs, ps=ps, first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range)
 
 # %% #be5c9b18
@@ -199,7 +199,7 @@ def create_timm_model(arch, n_out, cut=None, pretrained=True, n_in=3, init=nn.in
     model = timm.create_model(arch, pretrained=pretrained, num_classes=0, in_chans=n_in, **kwargs)
     body = TimmBody(model, cut=cut)
     if cut is None: nf,pool = model.num_features,body.needs_pool
-    else: nf = num_features_model(nn.Sequential(body)) if custom_head is None else None
+    else: nf = None
     res = add_head(body, nf, n_out, init=init, head=custom_head, concat_pool=concat_pool, pool=pool,
                    lin_ftrs=lin_ftrs, ps=ps, first_bn=first_bn, bn_final=bn_final, lin_first=lin_first, y_range=y_range)
     return res,model.default_cfg
