@@ -116,26 +116,26 @@ class TextLearner(Learner):
         super().__init__(dls, model, moms=moms, **kwargs)
         self.add_cbs(rnn_cbs(alpha, beta))
 
+    def _encoder(self):
+        encoder = get_model(self.model)[0]
+        return getattr(encoder, 'module', encoder)
+
     def save_encoder(self, 
         file:str # Filename for `Encoder` 
     ):
         "Save the encoder to `file` in the model directory"
         if rank_distrib(): return # don't save if child proc
-        encoder = get_model(self.model)[0]
-        if hasattr(encoder, 'module'): encoder = encoder.module
-        torch.save(encoder.state_dict(), join_path_file(file, self.path/self.model_dir, ext='.pth'))
+        file = join_path_file(file, self.path/self.model_dir, ext='.pth')
+        save_model(file, self._encoder(), opt=None)
 
     def load_encoder(self, 
         file:str, # Filename of the saved encoder 
         device:int|str|torch.device=None # Device used to load, defaults to `dls` device
     ):
         "Load the encoder `file` from the model directory, optionally ensuring it's on `device`"
-        encoder = get_model(self.model)[0]
         if device is None: device = self.dls.device
-        if hasattr(encoder, 'module'): encoder = encoder.module
-        distrib_barrier()
-        wgts = torch.load(join_path_file(file,self.path/self.model_dir, ext='.pth'), map_location=device, weights_only=False)
-        encoder.load_state_dict(clean_raw_keys(wgts))
+        file = join_path_file(file, self.path/self.model_dir, ext='.pth')
+        load_model_text(file, self._encoder(), opt=None, with_opt=False, device=device)
         self.freeze()
         return self
 
