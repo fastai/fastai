@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.8
+
+### Bug Fixes
+
+- Resolve PyTorch documentation links outside notebooks ([#4240](https://github.com/fastai/fastai/pull/4240)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.7
 
 ### Bug Fixes
