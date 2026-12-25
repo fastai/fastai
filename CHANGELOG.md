@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.7
+
+### Bug Fixes
+
+- Support singleton image batches and share encoder serialization ([#4239](https://github.com/fastai/fastai/pull/4239)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.6
 
 ### Bug Fixes
