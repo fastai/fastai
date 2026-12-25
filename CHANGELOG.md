@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.6
+
+### Bug Fixes
+
+- Infer vision feature counts from the actual model output ([#4236](https://github.com/fastai/fastai/pull/4236)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.5
 
 ### New Features
