@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.5
+
+### New Features
+
+- Build DynamicUnet without running its decoder ([#4235](https://github.com/fastai/fastai/pull/4235)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.4
 
 ### Bug Fixes
