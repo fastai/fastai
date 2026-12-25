@@ -6,42 +6,29 @@
 __all__ = ['PYTORCH_URL', 'pytorch_doc_link']
 
 # %% #9e4bb500
-from types import ModuleType
+import importlib
 
 # %% #7a4d218c
 PYTORCH_URL = 'https://pytorch.org/docs/stable/'
 
 # %% #e3b8ce13
 def _mod2page(
-    mod:ModuleType, # A PyTorch module
-) -> str:
-    "Get the webpage name for a PyTorch module"
-    if mod == Tensor: return 'tensors.html'
-    name = mod.__name__
-    name = name.replace('torch.', '').replace('utils.', '')
-    if name.startswith('nn.modules'): return 'nn.html'
-    return f'{name}.html'
-
-# %% #de4309e0
-import importlib
+    name:str, # Qualified name of a PyTorch module or torch.Tensor
+) -> str|None:
+    "Get the documentation page for a PyTorch module"
+    if name=='torch.Tensor': return 'tensors.html'
+    try: mod = importlib.import_module(name)
+    except ImportError: return None
+    page = mod.__name__.removeprefix('torch.').removeprefix('utils.')
+    if page.startswith('nn.modules'): return 'nn.html'
+    return f'{page}.html'
 
 # %% #597733c4
 def pytorch_doc_link(
     name:str # Name of a PyTorch module, class or function
-) -> (str, None):
+) -> str|None:
     "Get the URL to the documentation of a PyTorch module, class or function"
-    if name.startswith('F'): name = 'torch.nn.functional' + name[1:]
-    if not name.startswith('torch.'): name = 'torch.' + name
-    if name == 'torch.Tensor': return f'{PYTORCH_URL}tensors.html'
-    try:
-        mod = importlib.import_module(name)
-        return f'{PYTORCH_URL}{_mod2page(mod)}'
-    except: pass
-    splits = name.split('.')
-    mod_name,fname = '.'.join(splits[:-1]),splits[-1]
-    if mod_name == 'torch.Tensor': return f'{PYTORCH_URL}tensors.html#{name}'
-    try:
-        mod = importlib.import_module(mod_name)
-        page = _mod2page(mod)
-        return f'{PYTORCH_URL}{page}#{name}'
-    except: return None
+    if name=='F' or name.startswith('F.'): name = 'torch.nn.functional' + name[1:]
+    if name!='torch' and not name.startswith('torch.'): name = 'torch.' + name
+    if page := _mod2page(name): return PYTORCH_URL + page
+    if page := _mod2page(name.rpartition('.')[0]): return f'{PYTORCH_URL}{page}#{name}'
