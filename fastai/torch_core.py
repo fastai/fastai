@@ -69,14 +69,12 @@ def show_image(im, ax=None, figsize=None, title=None, ctx=None, **kwargs):
     # Handle pytorch axis order
     if hasattrs(im, ('data','cpu','permute')):
         im = im.data.cpu()
-        if im.shape[0]<5: im=im.permute(1,2,0)
-    elif not isinstance(im,np.ndarray): im=array(im)
-    # Handle 1-channel images
-    if im.shape[-1]==1: im=im[...,0]
-
+        if im.ndim==3 and im.shape[0]<5: im = im.permute(1,2,0)
+    elif not isinstance(im,np.ndarray): im = array(im)
     ax = ifnone(ax,ctx)
-    if figsize is None: figsize = (_fig_bounds(im.shape[0]), _fig_bounds(im.shape[1]))
-    if ax is None: _,ax = plt.subplots(figsize=figsize)
+    if ax is None:
+        if figsize is None: figsize = (_fig_bounds(im.shape[0]), _fig_bounds(im.shape[1]))
+        _,ax = plt.subplots(figsize=figsize)
     ax.imshow(im, **kwargs)
     if title is not None: ax.set_title(title)
     ax.axis('off')
@@ -801,11 +799,10 @@ def make_cross_image(bw=True):
 # %% #968f5cd7
 def show_image_batch(b, show=show_titled_image, items=9, cols=3, figsize=None, **kwargs):
     "Display batch `b` in a grid of size `items` with `cols` width"
-    if items<cols: cols=items
+    cols = min(items, cols)
     rows = (items+cols-1) // cols
-    if figsize is None: figsize = (cols*3, rows*3)
-    fig,axs = plt.subplots(rows, cols, figsize=figsize)
-    for *o,ax in zip(*to_cpu(b), axs.flatten()): show(o, ax=ax, **kwargs)
+    _,axs = subplots(rows, cols, figsize=figsize)
+    for *o,ax in zip(*to_cpu(b), axs.flat): show(o, ax=ax, **kwargs)
 
 # %% #8c62d368
 def requires_grad(m):

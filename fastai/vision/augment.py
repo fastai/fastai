@@ -558,9 +558,8 @@ def _uniform(x, low, high, batch):
 # %% #4cc16090
 def affine_mat(*ms):
     "Restructure length-6 vector `ms` into an affine matrix with 0,0,1 in the last line"
-    return stack([stack([ms[0], ms[1], ms[2]], dim=1),  # chkstyle: ignore-node
-        stack([ms[3], ms[4], ms[5]], dim=1),
-        stack([t0(ms[0]), t0(ms[0]), t1(ms[0])], dim=1)], dim=1)
+    z = t0(ms[0])
+    return stack((*ms, z, z, t1(ms[0])), dim=1).unflatten(1, (3,3))
 
 # %% #0b648343
 def flip_mat(
@@ -693,8 +692,8 @@ def rotate_mat(
     "Return a random rotation matrix with `max_deg` and `p`"
     def _def_draw(x): return _uniform(x, -max_deg, max_deg, batch)
     thetas = _draw_mask(x, _def_draw, draw=draw, p=p, batch=batch) * math.pi/180
-    return affine_mat(thetas.cos(), thetas.sin(), t0(thetas),  # chkstyle: ignore-node
-                     -thetas.sin(), thetas.cos(), t0(thetas))
+    c,s,z = thetas.cos(),thetas.sin(),t0(thetas)
+    return affine_mat(c, s, z, -s, c, z)
 
 # %% #813ae11c
 @patch
@@ -1072,10 +1071,8 @@ class _Hue(_LightingDraw):
     def _def_draw(self, x): return _log_uniform(x, self.max_hue, self.batch)
 
     def __call__(self, x):
-        h,s,v = x.unbind(1)
-        h += self.change[:,None,None]
-        h = h % 1.0
-        return x.set_(torch.stack((h, s, v),dim=1))
+        x[:,0].add_(self.change[:,None,None]).remainder_(1.)
+        return x
 
 # %% #ed80ab71
 @patch
@@ -1083,7 +1080,7 @@ class _Hue(_LightingDraw):
 def hue(x: TensorImage, **kwargs):
     func = _Hue(**kwargs)
     func.before_call(x)
-    return TensorImage(x.hsv(func))
+    return x.hsv(func)
 
 # %% #2e444b4a
 class Hue(HSVTfm):
