@@ -63,25 +63,27 @@ class BaseLoss():
         if isinstance(self.func, nn.Module): self.func.to(device)
 
 # %% #21ad14b2
-@delegates()
-class CrossEntropyLossFlat(BaseLoss):
-    "Same as `nn.CrossEntropyLoss`, but flattens input and target."
+class _CategoricalLossFlat(BaseLoss):
     y_int = True # y interpolation
-    @use_kwargs_dict(keep=True, weight=None, ignore_index=-100, reduction='mean')
+    def decodes(self, x:Tensor) -> Tensor:
+        "Converts model output to target format"
+        return x.argmax(dim=self.axis)
+
+    def activation(self, x:Tensor) -> Tensor:
+        "`F.cross_entropy`'s fused activation function applied to model output"
+        return F.softmax(x, dim=self.axis)
+
+_old_reduction = ['size_average', 'reduce']
+@delegates()
+class CrossEntropyLossFlat(_CategoricalLossFlat):
+    "Same as `nn.CrossEntropyLoss`, but flattens input and target."
+    @delegates(nn.CrossEntropyLoss, keep=True, but=_old_reduction)
     def __init__(self, 
         *args, 
         axis:int=-1, # Class axis
         **kwargs
     ): 
         super().__init__(nn.CrossEntropyLoss, *args, axis=axis, **kwargs)
-    
-    def decodes(self, x:Tensor) -> Tensor:    
-        "Converts model output to target format"
-        return x.argmax(dim=self.axis)
-    
-    def activation(self, x:Tensor) -> Tensor: 
-        "`nn.CrossEntropyLoss`'s fused activation function applied to model output"
-        return F.softmax(x, dim=self.axis)
 
 # %% #49465863
 def reduce_loss(
@@ -109,12 +111,11 @@ class FocalLoss(Module):
         return reduce_loss((1 - p_t)**self.gamma * ce_loss, self.reduction)
 
 
-class FocalLossFlat(BaseLoss):
+class FocalLossFlat(_CategoricalLossFlat):
     """
     Same as CrossEntropyLossFlat but with focal paramter, `gamma`. Focal loss is introduced by Lin et al. https://arxiv.org/pdf/1708.02002.pdf. Note the class weighting factor in the paper, alpha, can be implemented through pytorch `weight` argument passed through to F.cross_entropy.
     """
-    y_int = True # y interpolation
-    @use_kwargs_dict(keep=True, weight=None, reduction='mean')
+    @delegates(FocalLoss, keep=True)
     def __init__(self, 
         *args, 
         gamma:float=2.0, # Focusing parameter. Higher values down-weight easy examples' contribution to loss
@@ -122,20 +123,12 @@ class FocalLossFlat(BaseLoss):
         **kwargs
     ):
         super().__init__(FocalLoss, *args, gamma=gamma, axis=axis, **kwargs)
-        
-    def decodes(self, x:Tensor) -> Tensor: 
-        "Converts model output to target format"
-        return x.argmax(dim=self.axis)
-    
-    def activation(self, x:Tensor) -> Tensor: 
-        "`F.cross_entropy`'s fused activation function applied to model output"
-        return F.softmax(x, dim=self.axis)
 
 # %% #b2b022b9
 @delegates()
 class BCEWithLogitsLossFlat(BaseLoss):
     "Same as `nn.BCEWithLogitsLoss`, but flattens input and target."
-    @use_kwargs_dict(keep=True, weight=None, reduction='mean', pos_weight=None)
+    @delegates(nn.BCEWithLogitsLoss, keep=True, but=_old_reduction)
     def __init__(self, 
         *args, 
         axis:int=-1, # Class axis
@@ -143,9 +136,9 @@ class BCEWithLogitsLossFlat(BaseLoss):
         thresh:float=0.5, # The threshold on which to predict 
         **kwargs
     ):
-        if kwargs.get('pos_weight', None) is not None and kwargs.get('flatten', None) is True:
-            raise ValueError("`flatten` must be False when using `pos_weight` to avoid a RuntimeError due to shape mismatch")
-        if kwargs.get('pos_weight', None) is not None: kwargs['flatten'] = False
+        if kwargs.get('pos_weight') is not None:
+            if kwargs.get('flatten') is True: raise ValueError("`flatten` must be False when using `pos_weight`")
+            kwargs['flatten'] = False
         super().__init__(nn.BCEWithLogitsLoss, *args, axis=axis, floatify=floatify, is_2d=False, **kwargs)
         self.thresh = thresh
 
@@ -158,7 +151,7 @@ class BCEWithLogitsLossFlat(BaseLoss):
         return torch.sigmoid(x)
 
 # %% #a960e35f
-@use_kwargs_dict(weight=None, reduction='mean')
+@delegates(nn.BCELoss, but=_old_reduction)
 def BCELossFlat(
     *args, 
     axis:int=-1, # Class axis
@@ -169,7 +162,7 @@ def BCELossFlat(
     return BaseLoss(nn.BCELoss, *args, axis=axis, floatify=floatify, is_2d=False, **kwargs)
 
 # %% #b578882c
-@use_kwargs_dict(reduction='mean')
+@delegates(nn.MSELoss, but=_old_reduction)
 def MSELossFlat(
     *args, 
     axis:int=-1, # Class axis
@@ -180,7 +173,7 @@ def MSELossFlat(
     return BaseLoss(nn.MSELoss, *args, axis=axis, floatify=floatify, is_2d=False, **kwargs)
 
 # %% #6d145fb2
-@use_kwargs_dict(reduction='mean')
+@delegates(nn.L1Loss, but=_old_reduction)
 def L1LossFlat(
     *args, 
     axis=-1, # Class axis
@@ -220,10 +213,9 @@ class LabelSmoothingCrossEntropy(Module):
 
 # %% #cf2fc819
 @delegates()
-class LabelSmoothingCrossEntropyFlat(BaseLoss):
+class LabelSmoothingCrossEntropyFlat(_CategoricalLossFlat):
     "Same as `LabelSmoothingCrossEntropy`, but flattens input and target."
-    y_int = True
-    @use_kwargs_dict(keep=True, eps=0.1, reduction='mean')
+    @delegates(LabelSmoothingCrossEntropy, keep=True)
     def __init__(self, 
         *args, 
         axis:int=-1, # Class axis
@@ -232,11 +224,11 @@ class LabelSmoothingCrossEntropyFlat(BaseLoss):
         super().__init__(LabelSmoothingCrossEntropy, *args, axis=axis, **kwargs)
     def activation(self, out:Tensor) -> Tensor: 
         "`LabelSmoothingCrossEntropy`'s fused activation function applied to model output"
-        return F.softmax(out, dim=-1)
+        return super().activation(out)
     
     def decodes(self, out:Tensor) -> Tensor:
         "Converts model output to target format"
-        return out.argmax(dim=-1)
+        return super().decodes(out)
 
 # %% #dedd4f2e
 class DiceLoss:

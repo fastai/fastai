@@ -558,9 +558,8 @@ def _uniform(x, low, high, batch):
 # %% #4cc16090
 def affine_mat(*ms):
     "Restructure length-6 vector `ms` into an affine matrix with 0,0,1 in the last line"
-    return stack([stack([ms[0], ms[1], ms[2]], dim=1),  # chkstyle: ignore-node
-        stack([ms[3], ms[4], ms[5]], dim=1),
-        stack([t0(ms[0]), t0(ms[0]), t1(ms[0])], dim=1)], dim=1)
+    z = t0(ms[0])
+    return stack((*ms, z, z, t1(ms[0])), dim=1).unflatten(1, (3,3))
 
 # %% #0b648343
 def flip_mat(
@@ -693,8 +692,8 @@ def rotate_mat(
     "Return a random rotation matrix with `max_deg` and `p`"
     def _def_draw(x): return _uniform(x, -max_deg, max_deg, batch)
     thetas = _draw_mask(x, _def_draw, draw=draw, p=p, batch=batch) * math.pi/180
-    return affine_mat(thetas.cos(), thetas.sin(), t0(thetas),  # chkstyle: ignore-node
-                     -thetas.sin(), thetas.cos(), t0(thetas))
+    c,s,z = thetas.cos(),thetas.sin(),t0(thetas)
+    return affine_mat(c, s, z, -s, c, z)
 
 # %% #813ae11c
 @patch
@@ -917,57 +916,47 @@ class _LightingDraw:
     neutral = 1.
     def __init__(self, max_lighting=0.2, p=0.75, draw=None, batch=False): store_attr()
     def _def_draw(self, x): return _log_uniform(x, self.max_lighting, self.batch)
-    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, self.draw, self.p, self.neutral, self.batch)
+    def before_call(self, x): self.change = _draw_mask(x, self._def_draw, self.draw, self.p, self.neutral, self.batch)[:,None,None,None]
 
 class _BrightnessLogit(_LightingDraw):
     neutral = 0.5
     def _def_draw(self, x): return _uniform(x, 0.5*(1-self.max_lighting), 0.5*(1+self.max_lighting), self.batch)
 
-    def __call__(self, x): return x.add_(logit(self.change[:,None,None,None]))
+    def __call__(self, x): return x.add_(logit(self.change))
+
+# %% #4b321b7a
+class _LogitTfm(LightingTfm):
+    def __init__(self,
+        max_lighting:float=0.2, # Maximum magnitude of the lighting change
+        p:float=0.75, # Probability of applying the transform
+        draw:float|MutableSequence|Callable=None, # User-defined magnitudes or a function that draws them
+        batch:bool=False # Apply the same change to the entire batch
+    ):
+        store_attr()
+        super().__init__(self._draw_cls(max_lighting, p, draw, batch))
+
+class Brightness(_LogitTfm):
+    "Adjust brightness with probability `p`, using `max_lighting` to set the range."
+    _draw_cls = _BrightnessLogit
 
 # %% #82bc73f8
 @patch
-@delegates(_BrightnessLogit.__init__)
-def brightness(x: TensorImage, **kwargs):
-    func = _BrightnessLogit(**kwargs)
-    func.before_call(x)
-    return x.lighting(func)
-
-# %% #4b321b7a
-class Brightness(LightingTfm):
-    def __init__(self, 
-        max_lighting:float=0.2, # Maximum scale of changing brightness
-        p:float=0.75, # Probability of appying transformation
-        draw:float|MutableSequence|Callable=None, # User defined behavior of batch transformation
-        batch=False # Apply identical brightness to entire batch
-    ):
-        "Apply change in brightness of `max_lighting` to batch of images with probability `p`."
-        store_attr()
-        super().__init__(_BrightnessLogit(max_lighting, p, draw, batch))
+@delegates(Brightness)
+def brightness(x:TensorImage, **kwargs): return Brightness(**kwargs)(x, split_idx=0)
 
 # %% #db1cb711
 class _ContrastLogit(_LightingDraw):
-    def __call__(self, x): return x.mul_(self.change[:,None,None,None])
+    def __call__(self, x): return x.mul_(self.change)
+
+# %% #c08daacc
+class Contrast(_LogitTfm):
+    "Adjust contrast with probability `p`, using `max_lighting` to set the range."
+    _draw_cls = _ContrastLogit
 
 # %% #01929d72
 @patch
-@delegates(_ContrastLogit.__init__)
-def contrast(x: TensorImage, **kwargs):
-    func = _ContrastLogit(**kwargs)
-    func.before_call(x)
-    return x.lighting(func)
-
-# %% #c08daacc
-class Contrast(LightingTfm):
-    "Apply change in contrast of `max_lighting` to batch of images with probability `p`."
-    def __init__(self,
-        max_lighting=0.2, # Maximum scale of changing contrast
-        p=0.75, # Probability of appying transformation
-        draw:float|MutableSequence|Callable=None, # User defined behavior of batch transformation
-        batch=False
-    ):
-        store_attr()
-        super().__init__(_ContrastLogit(max_lighting, p, draw, batch))
+@delegates(Contrast)
+def contrast(x:TensorImage, **kwargs): return Contrast(**kwargs)(x, split_idx=0)
 
 # %% #2cc9a757
 def grayscale(x):
@@ -979,30 +968,20 @@ class _SaturationLogit(_LightingDraw):
     def __call__(self, x):
         #interpolate between grayscale and original in-place
         gs = grayscale(x)
-        gs.mul_(1-self.change[:,None,None,None])
-        x.mul_(self.change[:,None,None,None])
+        gs.mul_(1-self.change)
+        x.mul_(self.change)
         return x.add_(gs)
+
+# %% #b8d9f854
+class Saturation(_LogitTfm):
+    "Adjust saturation with probability `p`, using `max_lighting` to set the range."
+    # Ref: https://pytorch.org/docs/stable/torchvision/transforms.html#torchvision.transforms.functional.adjust_saturation
+    _draw_cls = _SaturationLogit
 
 # %% #e5903c98
 @patch
-@delegates(_SaturationLogit.__init__)
-def saturation(x: TensorImage, **kwargs):
-    func = _SaturationLogit(**kwargs)
-    func.before_call(x)
-    return x.lighting(func)
-
-# %% #b8d9f854
-class Saturation(LightingTfm):
-    "Apply change in saturation of `max_lighting` to batch of images with probability `p`."
-    # Ref: https://pytorch.org/docs/stable/torchvision/transforms.html#torchvision.transforms.functional.adjust_saturation
-    def __init__(self,
-        max_lighting:float=0.2, # Maximum scale of changing brightness 
-        p:float=0.75, # Probability of appying transformation 
-        draw:float|MutableSequence|Callable=None, # User defined behavior of batch transformation
-        batch:bool=False # Apply identical saturation to entire batch
-    ):
-        store_attr()
-        super().__init__(_SaturationLogit(max_lighting, p, draw, batch))
+@delegates(Saturation)
+def saturation(x:TensorImage, **kwargs): return Saturation(**kwargs)(x, split_idx=0)
 
 # %% #e9d30c93
 def rgb2hsv(
@@ -1072,18 +1051,8 @@ class _Hue(_LightingDraw):
     def _def_draw(self, x): return _log_uniform(x, self.max_hue, self.batch)
 
     def __call__(self, x):
-        h,s,v = x.unbind(1)
-        h += self.change[:,None,None]
-        h = h % 1.0
-        return x.set_(torch.stack((h, s, v),dim=1))
-
-# %% #ed80ab71
-@patch
-@delegates(_Hue.__init__)
-def hue(x: TensorImage, **kwargs):
-    func = _Hue(**kwargs)
-    func.before_call(x)
-    return TensorImage(x.hsv(func))
+        x[:,:1].add_(self.change).remainder_(1.)
+        return x
 
 # %% #2e444b4a
 class Hue(HSVTfm):
@@ -1096,6 +1065,11 @@ class Hue(HSVTfm):
         batch=False # Apply identical Hue to entire batch
     ):
         super().__init__(_Hue(max_hue, p, draw, batch))
+
+# %% #ed80ab71
+@patch
+@delegates(Hue)
+def hue(x:TensorImage, **kwargs): return Hue(**kwargs)(x, split_idx=0)
 
 # %% #b27f380b
 def cutout_gaussian(

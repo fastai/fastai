@@ -21,7 +21,6 @@ class TabularLearner(Learner):
     ):
         "Predict on a single sample"
         dl = self.dls.test_dl(row.to_frame().T)
-        dl.dataset.conts = dl.dataset.conts.astype(np.float32)
         inp,preds,_,dec_preds = self.get_preds(dl=dl, with_input=True, with_decoded=True)
         b = (*tuplify(inp),*tuplify(dec_preds))
         full_dec = self.dls.decode(b)

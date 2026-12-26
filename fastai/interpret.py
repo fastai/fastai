@@ -11,7 +11,6 @@ __all__ = ['plot_top_losses', 'Interpretation', 'ClassificationInterpretation', 
 from .data.all import *
 from .optimizer import *
 from .learner import *
-from .tabular.core import *
 import sklearn.metrics as skm
 
 # %% #86b1e0d5
@@ -37,10 +36,8 @@ class Interpretation():
         "Return inputs, preds, targs, decoded outputs, and losses at `idxs`"
         if isinstance(idxs, Tensor): idxs = idxs.tolist()
         if not is_listy(idxs): idxs = [idxs]
-        items = getattr(self.dl.items, 'iloc', L(self.dl.items))[idxs]
-        tmp_dl = self.learn.dls.test_dl(items, with_labels=True, process=not isinstance(self.dl, TabDataLoader))
-        inps,preds,targs,decoded = self.learn.get_preds(dl=tmp_dl, with_input=True, with_loss=False, 
-                                                        with_decoded=True, act=self.act, reorder=False)
+        tmp_dl = self.learn.dls._sample_dl(self.dl.items, idxs)
+        inps,preds,targs,decoded = self.learn.get_preds(dl=tmp_dl, with_input=True, with_decoded=True, act=self.act)
         return inps, preds, targs, decoded, self.losses[idxs]
 
     @classmethod
@@ -63,7 +60,7 @@ class Interpretation():
     ):
         "`k` largest(/smallest) losses and indexes, defaulting to all losses."
         losses, idx = self.losses.topk(ifnone(k, len(self.losses)), largest=largest)
-        if items: return losses, idx, getattr(self.dl.items, 'iloc', L(self.dl.items))[idx]
+        if items: return losses, idx, self.learn.dls._sample_rows(self.dl.items, idx.tolist())
         else:     return losses, idx
 
     def plot_top_losses(self,

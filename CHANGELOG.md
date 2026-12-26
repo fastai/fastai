@@ -2,6 +2,27 @@
 
 <!-- do not remove -->
 
+## 2.9.9
+
+### Bug Fixes
+
+- Keep predictions and losses aligned with the requested examples ([#4241](https://github.com/fastai/fastai/pull/4241)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.8
+
+### Bug Fixes
+
+- Resolve PyTorch documentation links outside notebooks ([#4240](https://github.com/fastai/fastai/pull/4240)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.7
+
+### Bug Fixes
+
+- Support singleton image batches and share encoder serialization ([#4239](https://github.com/fastai/fastai/pull/4239)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.6
 
 ### Bug Fixes

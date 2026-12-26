@@ -76,12 +76,6 @@ def _try_concat(o):
 _before_epoch = [event.before_fit, event.before_epoch]
 _after_epoch  = [event.after_epoch, event.after_fit]
 
-# %% #985a1076
-class _ConstantFunc():
-    "Returns a function that returns `o`"
-    def __init__(self, o): self.o = o
-    def __call__(self, *args, **kwargs): return self.o
-
 # %% #d40584de
 class SkipToEpoch(Callback):
     "Skip training up to `epoch`"
@@ -271,7 +265,7 @@ class Learner(GetAttr):
     def __exit__(self, exc_type, exc_value, tb): self(_after_epoch)
 
     def validation_context(self, cbs=None, inner=False):
-        cms = [self.no_logging(),self.no_mbar(), self.lock]
+        cms = [self.lock, self.no_logging(), self.no_mbar()]
         if cbs: cms.append(self.added_cbs(cbs))
         if not inner: cms.append(self)
         return ContextManagers(cms)
@@ -290,7 +284,7 @@ class Learner(GetAttr):
         with_loss:bool=False, # Return per item loss with predictions
         act=None, # Apply activation to predictions, defaults to `self.loss_func`'s activation
         inner:bool=False, # If False, create progress bar, show logger, use temporary `cbs`
-        reorder:bool=True, # Reorder predictions on dataset indicies, if applicable
+        reorder:bool=True, # Restore dataset order for indexed loaders
         cbs:Callback|MutableSequence|None=None, # Temporary `Callback`s to apply during prediction
         **kwargs
     )-> tuple:
@@ -299,22 +293,21 @@ class Learner(GetAttr):
             try: len(dl)
             except TypeError as e:
                 raise TypeError(f"`dl` is {type(dl)} and doesn't have len(dl)")
-        if isinstance(dl, DataLoader):
-            if dl.drop_last: dl = dl.new(shuffle=False, drop_last=False)
-        if reorder and hasattr(dl, 'get_idxs'):
+        if isinstance(dl, DataLoader) and dl.drop_last: dl = dl.new(shuffle=False, drop_last=False)
+        reorder = reorder and hasattr(dl, 'get_idxs') and getattr(dl, 'indexed', True)
+        if reorder:
             idxs = dl.get_idxs()
-            dl = dl.new(get_idxs = _ConstantFunc(idxs))
+            dl = dl.new(get_idxs=partial(noop, idxs))
         cb = GatherPredsCallback(with_input=with_input, with_loss=with_loss, **kwargs)
         ctx_mgrs = self.validation_context(cbs=L(cbs)+[cb], inner=inner)
         if with_loss: ctx_mgrs.append(self.loss_not_reduced())
-        with ContextManagers(ctx_mgrs):
+        with ctx_mgrs:
             self._do_epoch_validate(dl=dl)
             if act is None: act = getcallable(self.loss_func, 'activation')
             decode = getcallable(self.loss_func, 'decodes') if with_decoded else None
             res = cb.all_tensors(act, decode)
-            if reorder and hasattr(dl, 'get_idxs'): res = nested_reorder(res, tensor(idxs).argsort())
+            if reorder: res = nested_reorder(res, tensor(idxs).argsort())
             return tuple(res)
-        self._end_cleanup()
 
     def predict(self, item, rm_type_tfms=None, with_input=False):
         dl = self.dls.test_dl([item], rm_type_tfms=rm_type_tfms, num_workers=0)
