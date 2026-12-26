@@ -341,11 +341,6 @@ def _rebuild_from_type(func, type, args, dict):
     ret.__dict__ = dict
     return ret
 
-# %% #948f8807
-def _find_args(x):
-    x0 = x[0] if is_listy(x[0]) and x[0] else x
-    return [a for a in x0 if hasattr(a,'__dict__')]
-
 # %% #eef438c6
 class TensorBase(Tensor):
     "A `Tensor` which support subclass pickling, and maintains metadata when casting or after methods"
@@ -378,9 +373,12 @@ class TensorBase(Tensor):
         if cls.debug and func.__name__ not in ('__str__','__repr__'): print(func, types, args, kwargs)
         if _torch_handled(args, cls._opt, func): types = (torch.Tensor,)
         res = super().__torch_function__(func, types, args, ifnone(kwargs, {}))
-        dict_objs = _find_args(args) if args else _find_args(list(kwargs.values()))
-        if issubclass(type(res),TensorBase) and dict_objs: res.set_meta(dict_objs[0],as_copy=True)
-        elif dict_objs and is_listy(res): [r.set_meta(dict_objs[0],as_copy=True) for r in res if issubclass(type(r),TensorBase)]
+        args = args or list(kwargs.values())
+        if is_listy(args[0]) and args[0]: args = args[0]
+        src = first(a for a in args if hasattr(a, '__dict__'))
+        if src is not None:
+            for r in res if is_listy(res) else (res,):
+                if isinstance(r, TensorBase): r.set_meta(src, as_copy=True)
         return res
 
     def new_tensor(self, size, dtype=None, device=None, requires_grad=False):
@@ -404,14 +402,6 @@ class TensorBase(Tensor):
     def clone(self, *, memory_format=None):
         cls = type(self)
         return self.as_subclass(Tensor).clone(memory_format=memory_format).as_subclass(cls)
-
-    def new_empty(self, size, *, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False):
-        cls = type(self)
-        if _torch_version < _torch_113 and layout is None:
-            layout = torch.strided
-        if _torch_version < _torch_112:
-            return super().new_empty(size, dtype=dtype, layout=layout, device=device, pin_memory=pin_memory, requires_grad=requires_grad)
-        return self.as_subclass(Tensor).new_empty(size, dtype=dtype, layout=layout, device=device, pin_memory=pin_memory, requires_grad=requires_grad).as_subclass(cls)
 
     def new_empty(self, *size, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False):
         cls = type(self)

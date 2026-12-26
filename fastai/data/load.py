@@ -72,18 +72,17 @@ class SkipItemException(Exception):
 # %% #e72bbcf9
 def collate_error(e:Exception, batch):
     "Raises error when the batch could not collate, stating what items in the batch are different sizes and their types"
-    err = f'Error when trying to collate the data into batches with fa_collate, at least two tensors in the batch are not the same size.\n\n'
-    # we need to iterate through the entire batch and find a mismatch
-    length = len(batch[0])
-    for idx in range(length): # for each type in the batch
-        for i, item in enumerate(batch):
-            if i == 0: shape_a, type_a  = item[idx].shape, item[idx].__class__.__name__
-            elif item[idx].shape != shape_a:
-                shape_b = item[idx].shape
-                if shape_a != shape_b:
-                    err += f'Mismatch found on axis {idx} of the batch and is of type `{type_a}`:\n\tItem at index 0 has shape: {shape_a}\n\tItem at index {i} has shape: {shape_b}\n\nPlease include a transform in `after_item` that ensures all data of type {type_a} is the same size'
-                    e.args = [err]
-                    raise
+    columns = zip(*batch) if is_listy(batch[0]) else [batch]
+    for idx,col in enumerate(columns):
+        shape = getattr(col[0], 'shape', None)
+        if shape is None: continue
+        for i,item in enumerate(col):
+            if not hasattr(item, 'shape') or item.shape==shape: continue
+            typ = type(col[0]).__name__
+            e.args = [f'Mismatch found on axis {idx} of the batch and is of type `{typ}`:\n'
+                      f'\tItem at index 0 has shape: {shape}\n\tItem at index {i} has shape: {item.shape}\n\n'
+                      f'Please include a transform in `after_item` that ensures all data of type {typ} is the same size']
+            raise
 
 # %% #5f0dcf63
 @funcs_kwargs
@@ -91,7 +90,7 @@ class DataLoader(GetAttr):
     _noop_methods = 'wif before_iter after_item before_batch after_batch after_iter'.split()
     for o in _noop_methods: exec(f"def {o}(self, x=None, *args, **kwargs): return x")
     _methods = _noop_methods + 'create_batches create_item create_batch retain \
-        get_idxs sample shuffle_fn do_batch create_batch'.split()
+        get_idxs sample shuffle_fn do_batch'.split()
     _default = 'dataset'
     def __init__(self, dataset=None, bs=None, num_workers=0, pin_memory=False, timeout=0, batch_size=None,
                  shuffle=False, drop_last=False, indexed=None, n=None, device=None, persistent_workers=False,
@@ -177,7 +176,7 @@ class DataLoader(GetAttr):
     def randomize(self): self.rng = random.Random(self.rng.randint(0,2**32-1))
     def retain(self, res, b):  return retain_types(res, b[0] if is_listy(b) else b)
     def create_item(self, s):
-        if self.indexed: return self.dataset[s or 0]
+        if self.indexed: return self.dataset[ifnone(s,0)]
         elif s is None:  return next(self.it)
         else: raise IndexError("Cannot index an iterable dataset numerically - must use `None`.")
     def create_batch(self, b): 

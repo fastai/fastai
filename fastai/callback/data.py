@@ -47,7 +47,7 @@ def weighted_dataloaders(self:DataBlock, source, wgts, bs=64, verbose:bool=False
     dss = self.datasets(source, verbose=verbose)
     if not hasattr(wgts, '__array__'): wgts = np.array(wgts)
     trn_wgts = wgts[dss.splits[0]]
-    return dss.weighted_dataloaders(trn_wgts, bs=bs, after_batch=self.batch_tfms, after_item=self.item_tfms, **kwargs)
+    return self._dataloaders(dss.weighted_dataloaders, wgts=trn_wgts, bs=bs, **kwargs)
 
 # %% #1d7456fa
 @delegates()

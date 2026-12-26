@@ -11,7 +11,7 @@ __all__ = ['WandbCallback', 'log_dataset', 'log_model', 'wandb_process']
 from ..basics import *
 from .progress import *
 from ..text.data import TensorText
-from ..tabular.all import TabularDataLoaders, Tabular
+from ..tabular.all import Tabular
 from .hook import total_params
 from .tracker import SaveModelCallback
 
@@ -40,15 +40,12 @@ class WandbCallback(Callback):
         store_attr()
     
     def after_create(self):
-        # log model
-        if self.log_model:
-            if not hasattr(self, 'save_model'):
-                # does not have the SaveModelCallback
-                self.learn.add_cb(SaveModelCallback(fname=ifnone(self.model_name, 'model')))
-            else:
-                # override SaveModelCallback
-                if self.model_name is not None: self.save_model.fname = self.model_name
-            
+        if not self.log_model: return
+        if not hasattr(self, 'save_model'): self.learn.add_cb(SaveModelCallback(fname=ifnone(self.model_name, 'model')))
+        elif self.model_name is not None: self.save_model.fname = self.model_name
+
+    def _metrics(self):
+        return {n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ('train_loss', 'epoch', 'time')}
 
 # %% #6a5da6cb
 @patch
@@ -84,9 +81,7 @@ def before_fit(self:WandbCallback):
             ds = self.dls.valid_ds
             self.n_preds = min(self.n_preds, len(ds))
             idxs = random.Random(self.seed).sample(range(len(ds)), self.n_preds)
-            items = getattr(ds.items, 'iloc', ds.items)
-            if isinstance(self.dls, TabularDataLoaders): self.valid_dl = self.dls.test_dl(items[idxs], process=False)
-            else: self.valid_dl = self.dls.test_dl([items[i] for i in idxs], with_labels=True)
+            self.valid_dl = self.dls._sample_dl(ds.items, idxs)
         self.learn.add_cb(FetchPredsCallback(dl=self.valid_dl, with_input=True, with_decoded=True, reorder=self.reorder))
     except Exception as e:
         self.log_preds = False
@@ -129,7 +124,7 @@ def after_epoch(self:WandbCallback):
     self._wandb_epoch = round(self._wandb_epoch)
     if self.log_preds and self.log_preds_every_epoch: self.log_predictions()
     wandb.log({'epoch': self._wandb_epoch}, step=self._wandb_step)
-    wandb.log({n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ['train_loss', 'epoch', 'time']}, step=self._wandb_step)
+    wandb.log(self._metrics(), step=self._wandb_step)
 
 
 
@@ -140,8 +135,7 @@ def after_fit(self:WandbCallback):
     if self.log_model:
         if self.save_model.last_saved_path is None: print('WandbCallback could not retrieve a model to upload')
         else:
-            metadata = {n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ['train_loss', 'epoch', 'time']}
-            log_model(self.save_model.last_saved_path, name=self.save_model.fname, metadata=metadata)                
+            log_model(self.save_model.last_saved_path, name=self.save_model.fname, metadata=self._metrics())
     self.run = True
     if self.log_preds: self.remove_cb(FetchPredsCallback)
     

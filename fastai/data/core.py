@@ -79,7 +79,7 @@ class TfmdDL(DataLoader):
         super().__init__(dataset, bs=bs, shuffle=shuffle, num_workers=num_workers, **kwargs)
         if do_setup:
             for nm in _batch_tfms:
-                pv(f"Setting up {nm}: {kwargs[nm]}", verbose)
+                if verbose: print(f"Setting up {nm}: {kwargs[nm]}")
                 kwargs[nm].setup(self)
 
     def _one_pass(self):
@@ -210,6 +210,11 @@ class DataLoaders(GetAttr):
     def new_empty(self):
         loaders = [dl.new(dl.dataset.new_empty()) for dl in self.loaders]
         return type(self)(*loaders, path=self.path, device=self.device)
+
+    def _sample_rows(self, items, idxs):
+        return getattr(items, 'iloc', items)[idxs] if is_array(items) else L(items)[idxs]
+
+    def _sample_dl(self, items, idxs): return self.test_dl(self._sample_rows(items, idxs), with_labels=True)
 
     def _set(i, self, v): self.loaders[i] = v
     train   ,valid    = add_props(lambda i,x: x[i], _set)
@@ -347,7 +352,7 @@ class TfmdLists(FilteredBase, L, GetAttr):
         self.tfms = Pipeline(tfms, split_idx=split_idx)
         store_attr('types,split_idx')
         if do_setup:
-            pv(f"Setting up {self.tfms}", verbose)
+            if verbose: print(f"Setting up {self.tfms}")
             self.setup(train_setup=train_setup)
 
     def _new(self, items, split_idx=None, **kwargs):
@@ -377,18 +382,15 @@ class TfmdLists(FilteredBase, L, GetAttr):
                 self.types.append(getattr(f, 'input_types', type(x)))
                 x = f(x)
             self.types.append(type(x))
+
+    @property
+    def pretty_types(self):
         types = L(t if is_listy(t) else [t] for t in self.types).concat().unique()
-        self.pretty_types = '\n'.join([f'  - {t}' for t in types])
+        return '\n'.join(f'  - {t}' for t in types)
 
     def infer_idx(self, x):
-        # TODO: check if we really need this, or can simplify
-        idx = 0
-        for t in self.types:
-            if isinstance(x, t): break
-            idx += 1
-        types = L(t if is_listy(t) else [t] for t in self.types).concat().unique()
-        pretty_types = '\n'.join([f'  - {t}' for t in types])
-        assert idx < len(self.types), f"Expected an input of type in \n{pretty_types}\n but got {type(x)}"
+        idx = first_match(self.types, lambda t: isinstance(x, t))
+        assert idx is not None, f"Expected an input of type in \n{self.pretty_types}\n but got {type(x)}"
         return idx
 
     def infer(self, x):
