@@ -19,10 +19,7 @@ pd.set_option('mode.chained_assignment','raise')
 # %% #0bbabf95
 def make_date(df, date_field):
     "Make sure `df[date_field]` is of the right date type."
-    field_dtype = df[date_field].dtype
-    if isinstance(field_dtype, pd.core.dtypes.dtypes.DatetimeTZDtype): field_dtype = np.datetime64
-    if not isinstance(field_dtype, np.dtype) or not np.issubdtype(field_dtype, np.datetime64):
-        df[date_field] = pd.to_datetime(df[date_field])
+    if not pd.api.types.is_datetime64_any_dtype(df[date_field]): df[date_field] = pd.to_datetime(df[date_field])
 
 # %% #2731eac6
 def add_datepart(df, field_name, prefix=None, drop=True, time=False):
@@ -36,8 +33,8 @@ def add_datepart(df, field_name, prefix=None, drop=True, time=False):
     # Pandas removed `dt.week` in v1.1.10
     week = field.dt.isocalendar().week.astype(field.dt.day.dtype) if hasattr(field.dt, 'isocalendar') else field.dt.week
     for n in attr: df[prefix + n] = getattr(field.dt, n.lower()) if n != 'Week' else week
-    mask = ~field.isna()
-    df[prefix + 'Elapsed'] = np.where(mask,field.values.astype(np.int64) // 10 ** 9,np.nan)
+    seconds = field.to_numpy(dtype='datetime64[s]').astype(np.int64)
+    df[prefix + 'Elapsed'] = np.where(field.notna(), seconds, np.nan)
     if drop: df.drop(field_name, axis=1, inplace=True)
     return df
 
@@ -167,9 +164,8 @@ class Tabular(CollBase, GetAttr, FilteredBase):
         self.device = d
         return self
 
-    def all_col_names (self):
-        ys = [n for n in self.y_names if n in self.items.columns]
-        return self.x_names + self.y_names if len(ys) == len(self.y_names) else self.x_names
+    def _has_targets(self): return all(n in self.items.columns for n in self.y_names)
+    def all_col_names(self): return self.x_names + self.y_names if self._has_targets() else self.x_names
 
 properties(Tabular,'loc','iloc','targ','all_col_names','n_subsets','x_names','y')
 
@@ -209,7 +205,7 @@ class Categorify(TabularProc):
     "Transform the categorical variables to something similar to `pd.Categorical`"
     order = 1
     def setups(self, to):
-        store_attr(classes={n:CategoryMap(to.iloc[:,n].items, add_na=(n in to.cat_names)) for n in to.cat_names}, but='to')
+        self.classes = {n:CategoryMap(to[n], add_na=True) for n in to.cat_names}
 
     def encodes(self, to): to.transform(to.cat_names, partial(_apply_cats, self.classes, 1))
     def decodes(self, to): to.transform(to.cat_names, partial(_decode_cats, self.classes))
@@ -219,7 +215,7 @@ class Categorify(TabularProc):
 @Categorize
 def setups(self, to:Tabular):
     if len(to.y_names) > 0:
-        if self.vocab is None: self.vocab = CategoryMap(to.iloc[:,to.y_names[0]].items, strict=True)
+        if self.vocab is None: self.vocab = CategoryMap(to.y, strict=True)
         else: self.vocab = CategoryMap(self.vocab, sort=False, add_na=self.add_na)
         self.c = len(self.vocab)
 
@@ -285,20 +281,16 @@ class ReadTabBatch(ItemTransform):
     def __init__(self, to): self.to = to.new_empty()
 
     def encodes(self, to):
-        if not to.with_cont: res = (tensor(to.cats).long(),)
-        else: res = (tensor(to.cats).long(),tensor(to.conts).float())
-        ys = [n for n in to.y_names if n in to.items.columns]
-        if len(ys) == len(to.y_names): res = res + (tensor(to.targ),)
-        if to.device is not None: res = to_device(res, to.device)
-        return res
+        res = (tensor(to.cats).long(),)
+        if to.with_cont: res += (tensor(to.conts.to_numpy(dtype=np.float32)),)
+        if to._has_targets(): res += (tensor(to.targ),)
+        return to_device(res, to.device) if to.device is not None else res
 
     def decodes(self, o):
         o = [_maybe_expand(o_) for o_ in to_np(o) if o_.size != 0]
         vals = np.concatenate(o, axis=1)
-        try: df = pd.DataFrame(vals, columns=self.to.all_col_names)
-        except: df = pd.DataFrame(vals, columns=self.to.x_names)
-        to = self.to.new(df)
-        return to
+        names = self.to.x_names
+        return self.to.new(pd.DataFrame(vals, columns=names if vals.shape[1]==len(names) else self.to.all_col_names))
 
 # %% #063a6e8e
 @dispatch
@@ -309,14 +301,12 @@ def show_batch(x: Tabular, y, its, max_n=10, ctxs=None): x.show()
 class TabDataLoader(TfmdDL):
     "A transformed `DataLoader` for Tabular data"
     def __init__(self, dataset, bs=16, shuffle=False, after_batch=None, num_workers=0, **kwargs):
-        if after_batch is None: after_batch = L(TransformBlock().batch_tfms)+ReadTabBatch(dataset)
+        if after_batch is None: after_batch = ReadTabBatch(dataset)
         super().__init__(dataset, bs=bs, shuffle=shuffle, after_batch=after_batch, num_workers=num_workers, **kwargs)
 
-    def create_item(self, s):  return self.dataset.iloc[s or 0]
+    def create_item(self, s):  return self.dataset.iloc[ifnone(s,0)]
     def create_batch(self, b): return self.dataset.iloc[b]
-    def do_item(self, s):      return 0 if s is None else s
-
-TabularPandas._dl_type = TabDataLoader
+    def do_item(self, s):      return ifnone(s,0)
 
 # %% #253b8d64
 @delegates()

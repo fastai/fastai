@@ -152,13 +152,13 @@ class AdaptiveLoss(Module):
     "Expand the `target` to match the `output` size before applying `crit`."
     def __init__(self, crit:Callable): self.crit = crit
     def forward(self, output:Tensor, target:Tensor):
-        return self.crit(output, target[:,None].expand_as(output).float())
+        return self.crit(output, target.float()[:,None].expand_as(output))
 
 # %% #0633fbdb
 def accuracy_thresh_expand(y_pred:Tensor, y_true:Tensor, thresh:float=0.5, sigmoid:bool=True):
     "Compute thresholded accuracy after expanding `y_true` to the size of `y_pred`."
     if sigmoid: y_pred = y_pred.sigmoid()
-    return ((y_pred>thresh).byte()==y_true[:,None].expand_as(y_pred).byte()).float().mean()
+    return ((y_pred>thresh)==y_true.byte()[:,None].expand_as(y_pred)).float().mean()
 
 # %% #5bb64f37
 def set_freeze_model(

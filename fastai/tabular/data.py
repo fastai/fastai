@@ -57,5 +57,7 @@ class TabularDataLoaders(DataLoaders):
         if process: to.process()
         return self.valid.new(to, **kwargs)
 
+    def _sample_dl(self, items, idxs): return self.test_dl(self._sample_rows(items, idxs), process=False)
+
 Tabular._dbunch_type = TabularDataLoaders
 TabularDataLoaders.from_csv = delegates(to=TabularDataLoaders.from_df)(TabularDataLoaders.from_csv)
