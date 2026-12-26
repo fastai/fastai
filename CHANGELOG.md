@@ -2,6 +2,101 @@
 
 <!-- do not remove -->
 
+## 2.9.9
+
+### Bug Fixes
+
+- Keep predictions and losses aligned with the requested examples ([#4241](https://github.com/fastai/fastai/pull/4241)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.8
+
+### Bug Fixes
+
+- Resolve PyTorch documentation links outside notebooks ([#4240](https://github.com/fastai/fastai/pull/4240)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.7
+
+### Bug Fixes
+
+- Support singleton image batches and share encoder serialization ([#4239](https://github.com/fastai/fastai/pull/4239)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.6
+
+### Bug Fixes
+
+- Infer vision feature counts from the actual model output ([#4236](https://github.com/fastai/fastai/pull/4236)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.5
+
+### New Features
+
+- Build DynamicUnet without running its decoder ([#4235](https://github.com/fastai/fastai/pull/4235)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.4
+
+### Bug Fixes
+
+- Fix text repetition decoding, TTA ordering and classifier head construction ([#4234](https://github.com/fastai/fastai/pull/4234)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.3
+
+### Bug Fixes
+
+- Fix tabular category codes, token output paths, equal-length SGDR cycles and swish ([#4231](https://github.com/fastai/fastai/pull/4231)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.2
+
+### Bug Fixes
+
+- Fix refitting FillMissing on a new dataset ([#4230](https://github.com/fastai/fastai/pull/4230)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.1
+
+### Bug Fixes
+
+- Fix Learner.predict on unlabeled tensor batches ([#4228](https://github.com/fastai/fastai/pull/4228)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.9.0
+
+### Breaking Changes
+
+- Use PyTorch optimizers directly in Learner and replace OptimWrapper with live parameter groups ([#4227](https://github.com/fastai/fastai/pull/4227)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.8.15
+
+### New Features
+
+- Share loss reduction across FocalLoss, DiceLoss and MixUp ([#4226](https://github.com/fastai/fastai/pull/4226)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.8.14
+
+### Breaking Changes
+
+- Honor training and model options ([#4225](https://github.com/fastai/fastai/pull/4225)), thanks to [@jph00](https://github.com/jph00)
+
+
+## 2.8.13
+
+### Breaking Changes
+
+- Remove unmaintained callbacks and kornia dependency, use fork on Linux, and reorganize docs ([#4211](https://github.com/fastai/fastai/pull/4211)), thanks to [@jph00](https://github.com/jph00)
+
+### Bug Fixes
+
+- Fix imports on PyTorch 2.16 and version reporting in show_install() ([#4224](https://github.com/fastai/fastai/pull/4224)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.8.12
 
 ### New Features

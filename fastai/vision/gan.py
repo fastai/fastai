@@ -84,13 +84,6 @@ def basic_generator(
     layers += [nn.ConvTranspose2d(cur_ftrs, n_channels, 4, 2, 1, bias=False), nn.Tanh()]
     return nn.Sequential(*layers)
 
-# %% #123557fd
-_conv_args = dict(act_cls = partial(nn.LeakyReLU, negative_slope=0.2), norm_type=NormType.Spectral)
-
-def _conv(ni, nf, ks=3, stride=1, self_attention=False, **kwargs):
-    if self_attention: kwargs['xtra'] = SelfAttention(nf)
-    return ConvLayer(ni, nf, ks=ks, stride=stride, **_conv_args, **kwargs)
-
 # %% #a2acdc35
 @delegates(ConvLayer)
 def DenseResBlock(
@@ -111,15 +104,13 @@ def gan_critic(
     p:float=0.15 # Amount of dropout in the critic
 ) -> nn.Sequential:
     "Critic to train a `GAN`."
-    layers = [
-        _conv(n_channels, nf, ks=4, stride=2),
-        nn.Dropout2d(p/2),
-        DenseResBlock(nf, **_conv_args)]
+    args = dict(act_cls=partial(nn.LeakyReLU, negative_slope=0.2), norm_type=NormType.Spectral)
+    downsample = partial(ConvLayer, ks=4, stride=2, **args)
+    layers = [downsample(n_channels, nf), nn.Dropout2d(p/2), DenseResBlock(nf, **args)]
     nf *= 2 # after dense block
     for i in range(n_blocks):
-        layers += [
-            nn.Dropout2d(p),
-            _conv(nf, nf*2, ks=4, stride=2, self_attention=(i==0))]
+        attention = SelfAttention(nf*2) if i==0 else None
+        layers += [nn.Dropout2d(p), downsample(nf, nf*2, xtra=attention)]
         nf *= 2
     layers += [
         ConvLayer(nf, 1, ks=4, bias=False, padding=0, norm_type=NormType.Spectral, act_cls=None),
@@ -161,13 +152,13 @@ class AdaptiveLoss(Module):
     "Expand the `target` to match the `output` size before applying `crit`."
     def __init__(self, crit:Callable): self.crit = crit
     def forward(self, output:Tensor, target:Tensor):
-        return self.crit(output, target[:,None].expand_as(output).float())
+        return self.crit(output, target.float()[:,None].expand_as(output))
 
 # %% #0633fbdb
 def accuracy_thresh_expand(y_pred:Tensor, y_true:Tensor, thresh:float=0.5, sigmoid:bool=True):
     "Compute thresholded accuracy after expanding `y_true` to the size of `y_pred`."
     if sigmoid: y_pred = y_pred.sigmoid()
-    return ((y_pred>thresh).byte()==y_true[:,None].expand_as(y_pred).byte()).float().mean()
+    return ((y_pred>thresh)==y_true.byte()[:,None].expand_as(y_pred)).float().mean()
 
 # %% #5bb64f37
 def set_freeze_model(
@@ -310,11 +301,11 @@ class GANDiscriminativeLR(Callback):
     def before_batch(self):
         "Multiply the current lr if necessary."
         if not self.learn.gan_trainer.gen_mode and self.training:
-            self.learn.opt.set_hyper('lr', self.learn.opt.hypers[0]['lr']*self.mult_lr)
+            set_hyper(self.opt, 'lr', self.opt.param_groups[0]['lr']*self.mult_lr)
 
     def after_batch(self):
         "Put the LR back to its value if necessary."
-        if not self.learn.gan_trainer.gen_mode: self.learn.opt.set_hyper('lr', self.learn.opt.hypers[0]['lr']/self.mult_lr)
+        if not self.learn.gan_trainer.gen_mode: set_hyper(self.opt, 'lr', self.opt.param_groups[0]['lr']/self.mult_lr)
 
 # %% #f0a590cd
 class InvisibleTensor(TensorBase):

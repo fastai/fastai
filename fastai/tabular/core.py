@@ -19,10 +19,7 @@ pd.set_option('mode.chained_assignment','raise')
 # %% #0bbabf95
 def make_date(df, date_field):
     "Make sure `df[date_field]` is of the right date type."
-    field_dtype = df[date_field].dtype
-    if isinstance(field_dtype, pd.core.dtypes.dtypes.DatetimeTZDtype): field_dtype = np.datetime64
-    if not isinstance(field_dtype, np.dtype) or not np.issubdtype(field_dtype, np.datetime64):
-        df[date_field] = pd.to_datetime(df[date_field])
+    if not pd.api.types.is_datetime64_any_dtype(df[date_field]): df[date_field] = pd.to_datetime(df[date_field])
 
 # %% #2731eac6
 def add_datepart(df, field_name, prefix=None, drop=True, time=False):
@@ -36,48 +33,32 @@ def add_datepart(df, field_name, prefix=None, drop=True, time=False):
     # Pandas removed `dt.week` in v1.1.10
     week = field.dt.isocalendar().week.astype(field.dt.day.dtype) if hasattr(field.dt, 'isocalendar') else field.dt.week
     for n in attr: df[prefix + n] = getattr(field.dt, n.lower()) if n != 'Week' else week
-    mask = ~field.isna()
-    df[prefix + 'Elapsed'] = np.where(mask,field.values.astype(np.int64) // 10 ** 9,np.nan)
+    seconds = field.to_numpy(dtype='datetime64[s]').astype(np.int64)
+    df[prefix + 'Elapsed'] = np.where(field.notna(), seconds, np.nan)
     if drop: df.drop(field_name, axis=1, inplace=True)
     return df
 
 # %% #4d78de59
-def _get_elapsed(df,field_names, date_field, base_field, prefix):
-    for f in field_names:
-        day1 = np.timedelta64(1, 'D')
-        last_date,last_base,res = np.datetime64(),None,[]
-        for b,v,d in zip(df[base_field].values, df[f].values, df[date_field].values):
-            if last_base is None or b != last_base: last_date,last_base = np.datetime64(),b
-            if v: last_date = d
-            res.append(((d-last_date).astype('timedelta64[D]') / day1))
-        df[prefix + f] = res
-    return df
+def _get_elapsed(rows, fields, date, base):
+    dates,keys = rows[date],rows[base]
+    elapsed = {}
+    for f in fields:
+        last = dates.where(rows[f]).groupby(keys, dropna=False).ffill()
+        elapsed[f] = (dates-last).dt.days.fillna(0).astype(int)
+    totals = rows.groupby(base, observed=True, dropna=False)[fields].rolling(7, min_periods=1).sum()
+    return pd.DataFrame(elapsed),totals.droplevel(0)
 
 # %% #e3901ffe
 def add_elapsed_times(df, field_names, date_field, base_field):
-    "Add in `df` for each event in `field_names` the elapsed time according to `date_field` grouped by `base_field`"
-    field_names = list(L(field_names))
-    #Make sure date_field is a date and base_field a bool
-    df[field_names] = df[field_names].astype('bool')
+    "Within each group, `After` gives days since the last event and `Before` gives negative days to the next. A missing date in either direction gives zero. Counts cover seven rows including the current row, with ties in input order."
+    fields = list(L(field_names))
+    df[fields] = df[fields].astype(bool)
     make_date(df, date_field)
-
-    work_df = df[field_names + [date_field, base_field]]
-    work_df = work_df.sort_values([base_field, date_field])
-    work_df = _get_elapsed(work_df, field_names, date_field, base_field, 'After')
-    work_df = work_df.sort_values([base_field, date_field], ascending=[True, False])
-    work_df = _get_elapsed(work_df, field_names, date_field, base_field, 'Before')
-
-    for a in ['After' + f for f in field_names] + ['Before' + f for f in field_names]: work_df[a] = work_df[a].fillna(0).astype(int)
-
-    for a,s in zip([True, False], ['_bw', '_fw']):
-        work_df = work_df.set_index(date_field)
-        tmp = (work_df[[base_field] + field_names].sort_index(ascending=a).groupby(base_field).rolling(7, min_periods=1).sum())
-        if base_field in tmp: tmp.drop(base_field, axis=1,inplace=True)
-        tmp.reset_index(inplace=True)
-        work_df.reset_index(inplace=True)
-        work_df = work_df.merge(tmp, 'left', [date_field, base_field], suffixes=['', s])
-    work_df.drop(field_names, axis=1, inplace=True)
-    return df.merge(work_df, 'left', [date_field, base_field])
+    df = df.reset_index(drop=True)
+    rows = df.sort_values(date_field, kind='stable')
+    after,bw = _get_elapsed(rows, fields, date_field, base_field)
+    before,fw = _get_elapsed(rows.iloc[::-1], fields, date_field, base_field)
+    return pd.concat([df, after.add_prefix('After'), before.add_prefix('Before'), bw.add_suffix('_bw'), fw.add_suffix('_fw')], axis=1)
 
 # %% #6086b66b
 def cont_cat_split(df, max_card=20, dep_var=None):
@@ -93,40 +74,32 @@ def cont_cat_split(df, max_card=20, dep_var=None):
     return cont_names, cat_names
 
 # %% #9a3b6c97
-# chkstyle: skip
+_shrink_types = {'int': [np.iinfo(t) for t in (np.int8, np.int16, np.int32, np.int64)],
+                 'uint': [np.iinfo(t) for t in (np.uint8, np.uint16, np.uint32, np.uint64)],
+                 'float': [np.finfo(t) for t in (np.float32, np.float64, np.longdouble)]}
+
 def df_shrink_dtypes(df, skip=[], obj2cat=True, int2uint=False):
     "Return any possible smaller data types for DataFrame columns. Allows `object`->`category`, `int`->`uint`, and exclusion."
-
-    # 1: Build column filter and typemap
-    excl_types, skip = {'category','datetime64[ns]','bool'}, set(skip)
-
-    typemap = {'int'   : [(np.dtype(x), np.iinfo(x).min, np.iinfo(x).max) for x in (np.int8, np.int16, np.int32, np.int64)],
-               'uint'  : [(np.dtype(x), np.iinfo(x).min, np.iinfo(x).max) for x in (np.uint8, np.uint16, np.uint32, np.uint64)],
-               'float' : [(np.dtype(x), np.finfo(x).min, np.finfo(x).max) for x in (np.float32, np.float64, np.longdouble)]
-              }
-    if obj2cat: typemap['object'] = typemap['str'] = 'category'
-    else:       excl_types.update({'object', 'str'})
-
-    new_dtypes = {}
-    exclude = lambda dt: dt[1].name not in excl_types and dt[0] not in skip
-
-    for c, old_t in filter(exclude, df.dtypes.items()):
-        t = next((v for k,v in typemap.items() if old_t.name.startswith(k)), None)
-
-        if isinstance(t, list): # Find the smallest type that fits
-            if int2uint and t==typemap['int'] and df[c].min() >= 0: t=typemap['uint']
-            new_t = next((r[0] for r in t if r[1]<=df[c].min() and r[2]>=df[c].max()), None)
-            if new_t and new_t == old_t: new_t = None
-        else: new_t = t if isinstance(t, str) else None
-
-        if new_t: new_dtypes[c] = new_t
+    new_dtypes,skip = {},set(skip)
+    for c,dt in df.dtypes.items():
+        if c in skip: continue
+        if dt.name.startswith(('object','str')):
+            if obj2cat: new_dtypes[c] = 'category'
+            continue
+        family = next((k for k in _shrink_types if dt.name.startswith(k)), None)
+        if not family: continue
+        lo,hi = df[c].min(),df[c].max()
+        if int2uint and family=='int' and lo>=0: family = 'uint'
+        for t in _shrink_types[family]:
+            if t.min<=lo and hi<=t.max:
+                if t.dtype!=dt: new_dtypes[c] = t.dtype
+                break
     return new_dtypes
 
 # %% #a97f5143
 def df_shrink(df, skip=[], obj2cat=True, int2uint=False):
     "Reduce DataFrame memory usage, by casting to smaller types returned by `df_shrink_dtypes()`."
-    dt = df_shrink_dtypes(df, skip, obj2cat=obj2cat, int2uint=int2uint)
-    return df.astype(dt)
+    return df.astype(df_shrink_dtypes(df, skip, obj2cat, int2uint))
 
 # %% #d3046984
 class _TabIloc:
@@ -148,27 +121,26 @@ class Tabular(CollBase, GetAttr, FilteredBase):
         do_setup=True, device=None, inplace=False, reduce_memory=True):
         if inplace and splits is not None and pd.options.mode.chained_assignment is not None:
             warn("Using inplace with splits will trigger a pandas error. Set `pd.options.mode.chained_assignment=None` to avoid it.")
-        if not inplace: df = df.copy()
         if reduce_memory: df = df_shrink(df)
+        elif not inplace: df = df.copy()
         if splits is not None: df = df.iloc[sum(splits, [])]
         self.dataloaders = delegates(self._dl_type.__init__)(self.dataloaders)
         super().__init__(df)
 
         self.y_names,self.device = L(y_names),device
-        if y_block is None and self.y_names:
-            # Make ys categorical if they're not numeric
-            ys = df[self.y_names]
-            if len(ys.select_dtypes(include='number').columns)!=len(ys.columns): y_block = CategoryBlock()
-            else: y_block = RegressionBlock()
-        if y_block is not None and do_setup:
-            if callable(y_block): y_block = y_block()
-            procs = L(procs) + y_block.type_tfms
+        if do_setup:
+            if y_block is None and self.y_names:
+                categorical = df[self.y_names].select_dtypes(exclude='number')
+                y_block = CategoryBlock if len(categorical.columns) else RegressionBlock
+            if y_block is not None:
+                if callable(y_block): y_block = y_block()
+                procs = L(procs) + y_block.type_tfms
         self.cat_names,self.cont_names,self.procs = L(cat_names),L(cont_names),Pipeline(procs)
         self.split = len(df) if splits is None else len(splits[0])
         if do_setup: self.setup()
 
     def new(self, df, inplace=False):
-        return type(self)(df, do_setup=False, reduce_memory=False, y_block=TransformBlock(), inplace=inplace,
+        return type(self)(df, do_setup=False, reduce_memory=False, inplace=inplace,
             **attrdict(self, 'procs','cat_names','cont_names','y_names', 'device'))
 
     def subset(self, i): return self.new(self.items[slice(0,self.split) if i==0 else slice(self.split,len(self))])
@@ -176,7 +148,10 @@ class Tabular(CollBase, GetAttr, FilteredBase):
     def decode(self): return self.procs.decode(self)
     def decode_row(self, row): return self.new(pd.DataFrame(row).T).decode().items.iloc[0]
     def show(self, max_n=10, **kwargs): display_df(self.new(self.all_cols[:max_n]).decode().items)
-    def setup(self): self.procs.setup(self)
+    def setup(self):
+        for proc in self.procs.fs:
+            proc.setup(self, train_setup=True)
+            proc(self)
     def process(self): self.procs(self)
     def loc(self): return self.items.loc
     def iloc(self): return _TabIloc(self)
@@ -189,9 +164,8 @@ class Tabular(CollBase, GetAttr, FilteredBase):
         self.device = d
         return self
 
-    def all_col_names (self):
-        ys = [n for n in self.y_names if n in self.items.columns]
-        return self.x_names + self.y_names if len(ys) == len(self.y_names) else self.x_names
+    def _has_targets(self): return all(n in self.items.columns for n in self.y_names)
+    def all_col_names(self): return self.x_names + self.y_names if self._has_targets() else self.x_names
 
 properties(Tabular,'loc','iloc','targ','all_col_names','n_subsets','x_names','y')
 
@@ -218,20 +192,12 @@ _add_prop(Tabular, 'x')
 _add_prop(Tabular, 'all_col')
 
 # %% #5c7cd5ef
-class TabularProc(InplaceTransform):
+class TabularProc(InplaceTransform, DisplayedTransform):
     "Base class to write a non-lazy tabular processor for dataframes"
-    def setup(self, items=None, train_setup=False): #TODO: properly deal with train_setup
-        super().setup(getattr(items,'train',items), train_setup=False)
-        # Procs are called as soon as data is available
-        return self(items.items if isinstance(items,Datasets) else items)
-
-    @property
-    def name(self): return f"{super().name} -- {init_args(self)}"
+    train_setup = True
 
 # %% #87389d74
-def _apply_cats (voc, add, c):
-    if not (hasattr(c, 'dtype') and isinstance(c.dtype, CategoricalDtype)): return pd.Categorical(c, categories=voc[c.name][add:]).codes+add
-    return c.cat.codes+add #if is_categorical_dtype(c) else c.map(voc[c.name].o2i)
+def _apply_cats(voc, add, c): return pd.Categorical(c).set_categories(voc[c.name][add:]).codes+add
 def _decode_cats(voc, c): return c.map(dict(enumerate(voc[c.name].items)))
 
 # %% #958b9760
@@ -239,7 +205,7 @@ class Categorify(TabularProc):
     "Transform the categorical variables to something similar to `pd.Categorical`"
     order = 1
     def setups(self, to):
-        store_attr(classes={n:CategoryMap(to.iloc[:,n].items, add_na=(n in to.cat_names)) for n in to.cat_names}, but='to')
+        self.classes = {n:CategoryMap(to[n], add_na=True) for n in to.cat_names}
 
     def encodes(self, to): to.transform(to.cat_names, partial(_apply_cats, self.classes, 1))
     def decodes(self, to): to.transform(to.cat_names, partial(_decode_cats, self.classes))
@@ -249,10 +215,9 @@ class Categorify(TabularProc):
 @Categorize
 def setups(self, to:Tabular):
     if len(to.y_names) > 0:
-        if self.vocab is None: self.vocab = CategoryMap(getattr(to, 'train', to).iloc[:,to.y_names[0]].items, strict=True)
+        if self.vocab is None: self.vocab = CategoryMap(to.y, strict=True)
         else: self.vocab = CategoryMap(self.vocab, sort=False, add_na=self.add_na)
         self.c = len(self.vocab)
-    return self(to)
 
 @Categorize
 def encodes(self, to:Tabular):
@@ -267,9 +232,8 @@ def decodes(self, to:Tabular):
 # %% #c786be37
 @Normalize
 def setups(self, to:Tabular):
-    store_attr(but='to', means=dict(getattr(to, 'train', to).conts.mean()),
-        stds=dict(getattr(to, 'train', to).conts.std(ddof=0)+1e-7))
-    return self(to)
+    store_attr(but='to', means=dict(to.conts.mean()),
+        stds=dict(to.conts.std(ddof=0)+1e-7))
 
 @Normalize
 def encodes(self, to:Tabular):
@@ -297,8 +261,7 @@ class FillMissing(TabularProc):
 
     def setups(self, to):
         missing = pd.isnull(to.conts).any()
-        store_attr(but='to', na_dict={n: self.fill_strategy(to[n], self.fill_vals[n]) for n in missing[missing].keys()})
-        self.fill_strategy = self.fill_strategy.__name__
+        self.na_dict = {n: self.fill_strategy(to[n], self.fill_vals[n]) for n in missing[missing].keys()}
 
     def encodes(self, to):
         missing = pd.isnull(to.conts)
@@ -318,20 +281,16 @@ class ReadTabBatch(ItemTransform):
     def __init__(self, to): self.to = to.new_empty()
 
     def encodes(self, to):
-        if not to.with_cont: res = (tensor(to.cats).long(),)
-        else: res = (tensor(to.cats).long(),tensor(to.conts).float())
-        ys = [n for n in to.y_names if n in to.items.columns]
-        if len(ys) == len(to.y_names): res = res + (tensor(to.targ),)
-        if to.device is not None: res = to_device(res, to.device)
-        return res
+        res = (tensor(to.cats).long(),)
+        if to.with_cont: res += (tensor(to.conts.to_numpy(dtype=np.float32)),)
+        if to._has_targets(): res += (tensor(to.targ),)
+        return to_device(res, to.device) if to.device is not None else res
 
     def decodes(self, o):
         o = [_maybe_expand(o_) for o_ in to_np(o) if o_.size != 0]
         vals = np.concatenate(o, axis=1)
-        try: df = pd.DataFrame(vals, columns=self.to.all_col_names)
-        except: df = pd.DataFrame(vals, columns=self.to.x_names)
-        to = self.to.new(df)
-        return to
+        names = self.to.x_names
+        return self.to.new(pd.DataFrame(vals, columns=names if vals.shape[1]==len(names) else self.to.all_col_names))
 
 # %% #063a6e8e
 @dispatch
@@ -342,14 +301,12 @@ def show_batch(x: Tabular, y, its, max_n=10, ctxs=None): x.show()
 class TabDataLoader(TfmdDL):
     "A transformed `DataLoader` for Tabular data"
     def __init__(self, dataset, bs=16, shuffle=False, after_batch=None, num_workers=0, **kwargs):
-        if after_batch is None: after_batch = L(TransformBlock().batch_tfms)+ReadTabBatch(dataset)
+        if after_batch is None: after_batch = ReadTabBatch(dataset)
         super().__init__(dataset, bs=bs, shuffle=shuffle, after_batch=after_batch, num_workers=num_workers, **kwargs)
 
-    def create_item(self, s):  return self.dataset.iloc[s or 0]
+    def create_item(self, s):  return self.dataset.iloc[ifnone(s,0)]
     def create_batch(self, b): return self.dataset.iloc[b]
-    def do_item(self, s):      return 0 if s is None else s
-
-TabularPandas._dl_type = TabDataLoader
+    def do_item(self, s):      return ifnone(s,0)
 
 # %% #253b8d64
 @delegates()
@@ -372,7 +329,6 @@ TabularPandas._dl_type = TabWeightedDL
 @EncodedMultiCategorize
 def setups(self, to:Tabular):
     self.c = len(self.vocab)
-    return self(to)
 
 @EncodedMultiCategorize
 def encodes(self, to:Tabular): return to
@@ -387,7 +343,6 @@ def decodes(self, to:Tabular):
 def setups(self, to:Tabular):
     if self.c is not None: return
     self.c = len(to.y_names)
-    return to
 
 @RegressionSetup
 def encodes(self, to:Tabular): return to

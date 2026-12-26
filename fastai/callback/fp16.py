@@ -100,7 +100,7 @@ def get_master(
     flat_master:bool=False, # Flatten fp32 params into a vector for better performance
 ) -> list: # List of fp16 params, and list of fp32 params
     "Creates fp16 model params given an initialized `Optimizer`, also returning fp32 model params. "
-    model_params = [[param for param in pg if getattr(param, 'requires_grad', False) and hasattr(param, 'data')] for pg in opt.param_lists]
+    model_params = [[param for param in pg['params'] if getattr(param, 'requires_grad', False) and hasattr(param, 'data')] for pg in opt.param_groups]
     if flat_master:
         master_params = []
         for pg in model_params:
@@ -152,8 +152,8 @@ def copy_clone(d):
 
 # %% #a35f40af
 def _copy_state(opt, pgs1, pgs2):
-    opt.param_lists = pgs2
-    for pg1,pg2 in zip(pgs1, pgs2):
+    for pg,pg1,pg2 in zip(opt.param_groups, pgs1, pgs2):
+        pg['params'] = pg2
         for p1,p2 in zip(pg1, pg2): opt.state[p2] = copy_clone(opt.state.pop(p1, {}))
 
 # %% #ead99755
@@ -186,7 +186,7 @@ class NonNativeMixedPrecision(Callback):
         assert self.dls.device.type == 'cuda', "Mixed-precision training requires a GPU, remove the call `to_fp16`"
         if self.learn.opt is None: self.learn.create_opt()
         self.model_pgs,self.master_pgs = get_master(self.opt, self.flat_master)
-        self.old_pgs = self.opt.param_lists
+        self.old_pgs = [pg['params'] for pg in self.opt.param_groups]
         #Changes the optimizer so that the optimization step is done in FP32.
         _copy_state(self.learn.opt, self.model_pgs, self.master_pgs)
         if self.dynamic: self.count = 0
@@ -224,7 +224,7 @@ class NonNativeMixedPrecision(Callback):
     def after_fit(self):
         if not hasattr(self,'master_pgs'): return
         _copy_state(self.learn.opt, self.master_pgs, self.model_pgs)
-        self.learn.opt.param_lists  = self.old_pgs
+        for pg,params in zip(self.opt.param_groups, self.old_pgs): pg['params'] = params
         delattr(self, "master_pgs")
         delattr(self, "model_pgs")
         delattr(self, "old_pgs")

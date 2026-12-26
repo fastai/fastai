@@ -56,13 +56,13 @@ def RegressionBlock(
     return TransformBlock(type_tfms=RegressionSetup(c=n_out))
 
 # %% #b0e452a6
-from inspect import isfunction,ismethod
+from inspect import ismethod
 
 # %% #934d2604
 def _merge_grouper(o):
     if isinstance(o, LambdaType): return id(o)
     elif isinstance(o, type): return o
-    elif (isfunction(o) or ismethod(o)): return o.__qualname__
+    elif ismethod(o): return o.__qualname__
     return o.__class__
 
 # %% #90c6377f
@@ -103,16 +103,13 @@ class DataBlock():
         self.dls_kwargs = merge(*blocks.attrgot('dls_kwargs', {}))
 
         self.n_inp = ifnone(n_inp, max(1, len(blocks)-1))
-        self.getters = ifnone(getters, [noop]*len(self.type_tfms))
-        if self.get_x:
-            if len(L(self.get_x)) != self.n_inp:
-                raise ValueError(f'get_x contains {len(L(self.get_x))} functions, but must contain {self.n_inp} (one for each input)\n{self._msg}')
-            self.getters[:self.n_inp] = L(self.get_x)
-        if self.get_y:
-            n_targs = len(self.getters) - self.n_inp
-            if len(L(self.get_y)) != n_targs:
-                raise ValueError(f'get_y contains {len(L(self.get_y))} functions, but must contain {n_targs} (one for each target)\n{self._msg}')
-            self.getters[self.n_inp:] = L(self.get_y)
+        self.getters = list(getters) if getters is not None else [noop]*len(blocks)
+        def checked(name, n, kind):
+            fs = L(getattr(self, name))
+            if fs and len(fs)!=n: raise ValueError(f'{name} contains {len(fs)} functions, but must contain {n} (one for each {kind})\n{self._msg}')
+            return fs
+        if x := checked('get_x', self.n_inp, 'input'): self.getters[:self.n_inp] = x
+        if y := checked('get_y', len(self.getters)-self.n_inp, 'target'): self.getters[self.n_inp:] = y
 
         if kwargs: raise TypeError(f'invalid keyword arguments: {", ".join(kwargs.keys())}')
         self.new(item_tfms, batch_tfms)
@@ -143,10 +140,12 @@ class DataBlock():
         source, # The data source
         verbose:bool=False, # Show verbose messages
     ) -> Datasets:
-        self.source = source                     ; pv(f"Collecting items from {source}", verbose)
-        items = (self.get_items or noop)(source) ; pv(f"Found {len(items)} items", verbose)
+        self.source = source
+        if verbose: print(f"Collecting items from {source}")
+        items = (self.get_items or noop)(source)
+        if verbose: print(f"Found {len(items)} items")
         splits = (self.splitter or RandomSplitter())(items)
-        pv(f"{len(splits)} datasets of sizes {','.join([str(len(s)) for s in splits])}", verbose)
+        if verbose: print(f"{len(splits)} datasets of sizes {','.join(str(len(s)) for s in splits)}")
         return Datasets(items, tfms=self._combine_type_tfms(), splits=splits, dl_type=self.dl_type, n_inp=self.n_inp, verbose=verbose)
 
     def dataloaders(self, 
@@ -156,8 +155,10 @@ class DataBlock():
         **kwargs
     ) -> DataLoaders:
         dsets = self.datasets(source, verbose=verbose)
-        kwargs = {**self.dls_kwargs, **kwargs, 'verbose': verbose}
-        return dsets.dataloaders(path=path, after_item=self.item_tfms, after_batch=self.batch_tfms, **kwargs)
+        return self._dataloaders(dsets.dataloaders, path=path, verbose=verbose, **kwargs)
+
+    def _dataloaders(self, loaders, **kwargs):
+        return loaders(after_item=self.item_tfms, after_batch=self.batch_tfms, **(self.dls_kwargs | kwargs))
 
     _docs = dict(new="Create a new `DataBlock` with other `item_tfms` and `batch_tfms`",
                  datasets="Create a `Datasets` object from `source`",
@@ -172,30 +173,20 @@ def _short_repr(x):
     return f'{x.__class__.__name__} of size {"x".join([str(d) for d in x.shape])}'
 
 # %% #599171f6
-def _apply_pipeline(p, x):
+def _apply_pipeline(p, x, stage=None):
+    if stage:
+        if not any(f.name!='noop' for f in p.fs):
+            print(f"No {stage} to apply")
+            return p(x)
+        print(f"Applying {stage}:")
     print(f"  {p}\n    starting from\n      {_short_repr(x)}")
     for f in p.fs:
-        name = f.name
-        try:
-            x = f(x)
-            if name != "noop": print(f"    applying {name} gives\n      {_short_repr(x)}")
-        except Exception as e:
-            print(f"    applying {name} failed.")
-            raise e
+        try: x = f(x, split_idx=p.split_idx)
+        except Exception:
+            print(f"    applying {f.name} failed.")
+            raise
+        if f.name!='noop': print(f"    applying {f.name} gives\n      {_short_repr(x)}")
     return x
-
-# %% #f24c7b5d
-from .load import _collate_types
-
-def _find_fail_collate(s):
-    s = L(*s)
-    for x in s[0]:
-        if not isinstance(x, _collate_types): return f"{type(x).__name__} is not collatable"
-    for i in range_of(s[0]):
-        try: _ = default_collate(s.itemgot(i))
-        except:
-            shapes = [getattr(o[i], 'shape', None) for o in s]
-            return f"Could not collate the {i}-th members of your tuples because got the following shapes\n{','.join([str(s) for s in shapes])}"
 
 # %% #2b9f57e3
 @patch
@@ -206,43 +197,26 @@ def summary(self:DataBlock,
     **kwargs, # Additional keyword arguments to `show_batch`
 ):
     "Steps through the transform pipeline for one batch, and optionally calls `show_batch(**kwargs)` on the transient `Dataloaders`."
-    print(f"Setting-up type transforms pipelines")
+    print("Setting up type transforms")
     dsets = self.datasets(source, verbose=True)
+    train = dsets.train
+    bs = min(bs, len(train))
     print("\nBuilding one sample")
-    for tl in dsets.train.tls:
-        _apply_pipeline(tl.tfms, get_first(dsets.train.items))
-    print(f"\nFinal sample: {dsets.train[0]}\n\n")
+    sample = tuple(_apply_pipeline(tl.tfms, get_first(tl.items)) for tl in train.tls)
+    print(f"\nFinal sample: {sample}\n")
 
-    dls = self.dataloaders(source, bs=bs, verbose=True)
+    dls = self._dataloaders(dsets.dataloaders, bs=bs, verbose=True)
+    dl = dls.train
+    dl.before_iter()
     print("\nBuilding one batch")
-    if len([f for f in dls.train.after_item.fs if f.name != 'noop'])!=0:
-        print("Applying item_tfms to the first sample:")
-        s = [_apply_pipeline(dls.train.after_item, dsets.train[0])]
-        print(f"\nAdding the next {bs-1} samples")
-        s += [dls.train.after_item(dsets.train[i]) for i in range(1, bs)]
-    else:
-        print("No item_tfms to apply")
-        s = [dls.train.after_item(dsets.train[i]) for i in range(bs)]
-
-    if len([f for f in dls.train.before_batch.fs if f.name != 'noop'])!=0:
-        print("\nApplying before_batch to the list of samples")
-        s = _apply_pipeline(dls.train.before_batch, s)
-    else: print("\nNo before_batch transform to apply")
-
+    samples = [_apply_pipeline(dl.after_item, sample, 'item_tfms')]
+    print(f"\nAdding the next {bs-1} samples")
+    samples += [dl.after_item(train[i]) for i in range(1, bs)]
+    items = _apply_pipeline(dl.before_batch, samples, 'before_batch')
     print("\nCollating items in a batch")
-    try:
-        b = dls.train.create_batch(s)
-        b = retain_types(b, s[0] if is_listy(s) else s)
-    except Exception as e:
-        print("Error! It's not possible to collate your items in a batch")
-        why = _find_fail_collate(s)
-        print("Make sure all parts of your samples are tensors of the same size" if why is None else why)
-        raise e
-
-    if len([f for f in dls.train.after_batch.fs if f.name != 'noop'])!=0:
-        print("\nApplying batch_tfms to the batch built")
-        b = to_device(b, dls.device)
-        b = _apply_pipeline(dls.train.after_batch, b)
-    else: print("\nNo batch_tfms to apply")
+    batch = dl.retain(dl.create_batch(items), samples)
+    if dl.device is not None: batch = to_device(batch, dl.device)
+    _apply_pipeline(dl.after_batch, batch, 'batch_tfms')
+    dl.after_iter()
 
     if show_batch: dls.show_batch(**kwargs)

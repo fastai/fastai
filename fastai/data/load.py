@@ -16,10 +16,11 @@ _loaders = (_MultiProcessingDataLoaderIter,_SingleProcessDataLoaderIter)
 def _wif(worker_id):
     set_num_threads(1)
     info = get_worker_info()
-    ds = info.dataset.d
-    ds.num_workers,ds.offs = info.num_workers,info.id
     set_seed(info.seed)
-    ds.wif()
+    info.dataset.d.wif()
+
+def _worker_kwargs(dl):
+    return attrdict(dl, 'num_workers', 'pin_memory', 'timeout', 'persistent_workers', 'pin_memory_device')
 
 class _FakeLoader:
     def _fn_noops(self, x=None, *args, **kwargs): return x
@@ -28,9 +29,10 @@ class _FakeLoader:
     _index_sampler,generator,prefetch_factor,_get_shared_seed  = Inf.count,None,2,noop
     dataset_kind = _dataset_kind = _DatasetKind.Iterable
 
-    def __init__(self, d, pin_memory, num_workers, timeout, persistent_workers,pin_memory_device):
-        self.dataset,self.default,self.worker_init_fn,self.pin_memory_device = self,d,_wif,pin_memory_device
-        store_attr('d,pin_memory,num_workers,timeout,persistent_workers,pin_memory_device')
+    def __init__(self, d, pin_memory, num_workers, timeout, persistent_workers, pin_memory_device):
+        self.dataset,self.default,self.worker_init_fn = self,d,_wif
+        store_attr()
+        if sys.platform == 'darwin' or (sys.platform == 'win32' and IN_NOTEBOOK): self.num_workers = 0
 
     def __iter__(self): return iter(self.d.create_batches(self.d.sample()))
 
@@ -70,18 +72,17 @@ class SkipItemException(Exception):
 # %% #e72bbcf9
 def collate_error(e:Exception, batch):
     "Raises error when the batch could not collate, stating what items in the batch are different sizes and their types"
-    err = f'Error when trying to collate the data into batches with fa_collate, at least two tensors in the batch are not the same size.\n\n'
-    # we need to iterate through the entire batch and find a mismatch
-    length = len(batch[0])
-    for idx in range(length): # for each type in the batch
-        for i, item in enumerate(batch):
-            if i == 0: shape_a, type_a  = item[idx].shape, item[idx].__class__.__name__
-            elif item[idx].shape != shape_a:
-                shape_b = item[idx].shape
-                if shape_a != shape_b:
-                    err += f'Mismatch found on axis {idx} of the batch and is of type `{type_a}`:\n\tItem at index 0 has shape: {shape_a}\n\tItem at index {i} has shape: {shape_b}\n\nPlease include a transform in `after_item` that ensures all data of type {type_a} is the same size'
-                    e.args = [err]
-                    raise
+    columns = zip(*batch) if is_listy(batch[0]) else [batch]
+    for idx,col in enumerate(columns):
+        shape = getattr(col[0], 'shape', None)
+        if shape is None: continue
+        for i,item in enumerate(col):
+            if not hasattr(item, 'shape') or item.shape==shape: continue
+            typ = type(col[0]).__name__
+            e.args = [f'Mismatch found on axis {idx} of the batch and is of type `{typ}`:\n'
+                      f'\tItem at index 0 has shape: {shape}\n\tItem at index {i} has shape: {item.shape}\n\n'
+                      f'Please include a transform in `after_item` that ensures all data of type {typ} is the same size']
+            raise
 
 # %% #5f0dcf63
 @funcs_kwargs
@@ -89,7 +90,7 @@ class DataLoader(GetAttr):
     _noop_methods = 'wif before_iter after_item before_batch after_batch after_iter'.split()
     for o in _noop_methods: exec(f"def {o}(self, x=None, *args, **kwargs): return x")
     _methods = _noop_methods + 'create_batches create_item create_batch retain \
-        get_idxs sample shuffle_fn do_batch create_batch'.split()
+        get_idxs sample shuffle_fn do_batch'.split()
     _default = 'dataset'
     def __init__(self, dataset=None, bs=None, num_workers=0, pin_memory=False, timeout=0, batch_size=None,
                  shuffle=False, drop_last=False, indexed=None, n=None, device=None, persistent_workers=False,
@@ -103,11 +104,8 @@ class DataLoader(GetAttr):
             try: n = len(dataset)
             except TypeError: pass
         store_attr('dataset,bs,shuffle,drop_last,indexed,n,pin_memory,timeout,device')
-        self.rng,self.num_workers,self.offs = random.Random(random.randint(0,2**32-1)),1,0
-        if sys.platform == "win32" and IN_NOTEBOOK and num_workers > 0: num_workers = 0       
-        if sys.platform == "darwin" and num_workers > 0: num_workers = 0       
-        self.fake_l = _FakeLoader(self, pin_memory, num_workers, timeout, persistent_workers=persistent_workers,
-                                  pin_memory_device=pin_memory_device)
+        self.rng = random.Random(random.randint(0,2**32-1))
+        self.fake_l = _FakeLoader(self, pin_memory, num_workers, timeout, persistent_workers, pin_memory_device)
 
     def __len__(self):
         if self.n is None: raise TypeError
@@ -120,8 +118,10 @@ class DataLoader(GetAttr):
         if self.shuffle: idxs = self.shuffle_fn(idxs)
         return idxs
     
-    def sample(self): 
-        return (b for i,b in enumerate(self.__idxs) if i//(self.bs or 1)%self.num_workers==self.offs)
+    def sample(self):
+        info = get_worker_info()
+        if info is None or info.dataset is not self.fake_l: return iter(self.__idxs)
+        return (b for i,b in enumerate(self.__idxs) if i//(self.bs or 1)%info.num_workers==info.id)
 
     def __iter__(self):
         self.randomize()
@@ -143,8 +143,7 @@ class DataLoader(GetAttr):
     def new(self, dataset=None, cls=None, **kwargs):
         if dataset is None: dataset = self.dataset
         if cls is None: cls = type(self)
-        cur_kwargs = dict(dataset=dataset, num_workers=self.fake_l.num_workers, pin_memory=self.pin_memory, timeout=self.timeout,
-                          bs=self.bs, shuffle=self.shuffle, drop_last=self.drop_last, indexed=self.indexed, device=self.device)
+        cur_kwargs = dict(dataset=dataset, **_worker_kwargs(self.fake_l), **attrdict(self, 'bs', 'shuffle', 'drop_last', 'indexed', 'device'))
         for n in self._methods:
             o = getattr(self, n)
             if not isinstance(o, MethodType): cur_kwargs[n] = o
@@ -157,13 +156,15 @@ class DataLoader(GetAttr):
     @device.setter
     def device(self, device:int|str|torch.device|None):
         self._device, *_ = torch._C._nn._parse_to(device=device)
-        if hasattr(self, 'after_batch') and hasattr(self.after_batch, 'fs'):
-            for tfm in self.after_batch.fs:
-                # Check that tfm.to is callable as TabularPandas & transforms set tfm.to as an object
-                if hasattr(tfm, 'to') and callable(tfm.to): tfm.to(device)
-                else:
-                    for a in L(getattr(tfm, 'parameters', None)):
-                        if hasattr(getattr(tfm, a), 'to'): setattr(tfm, a, getattr(tfm, a).to(device))
+        for tfm in getattr(self.after_batch, 'fs', ()):
+            # Tabular transforms also use 'to' for the dataset itself.
+            to = getattr(tfm, 'to', None)
+            if callable(to):
+                to(device)
+                continue
+            for name in L(getattr(tfm, 'parameters', None)):
+                param = getattr(tfm, name)
+                if hasattr(param, 'to'): setattr(tfm, name, param.to(device))
 
     @property
     def prebatched(self): return self.bs is None
@@ -175,7 +176,7 @@ class DataLoader(GetAttr):
     def randomize(self): self.rng = random.Random(self.rng.randint(0,2**32-1))
     def retain(self, res, b):  return retain_types(res, b[0] if is_listy(b) else b)
     def create_item(self, s):
-        if self.indexed: return self.dataset[s or 0]
+        if self.indexed: return self.dataset[ifnone(s,0)]
         elif s is None:  return next(self.it)
         else: raise IndexError("Cannot index an iterable dataset numerically - must use `None`.")
     def create_batch(self, b): 
@@ -194,7 +195,7 @@ class DataLoader(GetAttr):
 # %% #5376964d
 add_docs(DataLoader, "API compatible with PyTorch DataLoader, with a lot more callbacks and flexibility",
          get_idxs       = "Return a list of indices to reference the dataset. Calls `shuffle_fn` internally if `shuffle=True`.",
-         sample         = "Same as `get_idxs` but returns a generator of indices to reference the dataset.",
+         sample         = "Iterate over the indices for this worker's batches, or all indices when loading in the main process.",
          create_batches = "Takes output of `sample` as input, and returns batches of data. Does not apply `after_batch`.",
          new            = "Create a new `DataLoader` with given arguments keeping remaining arguments same as original `DataLoader`.",
          prebatched     = "Check if `bs` is None.",

@@ -12,9 +12,8 @@ __all__ = ['NormType', 'inplace_relu', 'Mish', 'Swish', 'module', 'Identity', 'L
            'ConvLayer', 'AdaptiveAvgPool', 'MaxPool', 'AvgPool', 'trunc_normal_', 'Embedding', 'SelfAttention',
            'PooledSelfAttention2d', 'SimpleSelfAttention', 'icnr_init', 'PixelShuffle_ICNR', 'sequential',
            'SequentialEx', 'MergeLayer', 'Cat', 'SimpleCNN', 'ProdLayer', 'SEModule', 'ResBlock', 'SEBlock',
-           'SEResNeXtBlock', 'SeparableBlock', 'TimeDistributed', 'swish', 'SwishJit', 'MishJitAutoFn', 'mish',
-           'MishJit', 'ParameterModule', 'children_and_parameters', 'has_children', 'flatten_model', 'NoneReduce',
-           'in_channels']
+           'SEResNeXtBlock', 'SeparableBlock', 'TimeDistributed', 'swish', 'mish', 'ParameterModule',
+           'children_and_parameters', 'has_children', 'flatten_model', 'NoneReduce', 'in_channels']
 
 # %% #c0d0432b
 from .imports import *
@@ -25,20 +24,17 @@ from torch.nn.utils import weight_norm, spectral_norm
 # %% #ce863de4
 def module(*flds, **defaults):
     "Decorator to create an `nn.Module` using `f` as `forward` method"
-    pa = [inspect.Parameter(o, inspect.Parameter.POSITIONAL_OR_KEYWORD) for o in flds]
-    pb = [inspect.Parameter(k, inspect.Parameter.POSITIONAL_OR_KEYWORD, default=v)
-          for k,v in defaults.items()]
-    params = pa+pb
-    all_flds = [*flds,*defaults.keys()]
+    fields = [*flds, *defaults]
+    P = inspect.Parameter
+    params = [P(k, P.POSITIONAL_OR_KEYWORD, default=defaults.get(k, P.empty)) for k in fields]
 
     def _f(f):
         class c(nn.Module):
             def __init__(self, *args, **kwargs):
                 super().__init__()
-                for i,o in enumerate(args): kwargs[all_flds[i]] = o
-                kwargs = merge(defaults,kwargs)
-                for k,v in kwargs.items(): setattr(self,k,v)
-            __repr__ = basic_repr(all_flds)
+                for i,o in enumerate(args): kwargs[fields[i]] = o
+                for k,v in (defaults | kwargs).items(): setattr(self,k,v)
+            __repr__ = basic_repr(fields)
             forward = f
         c.__signature__ = inspect.Signature(params)
         c.__name__ = c.__qualname__ = f.__name__
@@ -144,10 +140,13 @@ class PoolFlatten(nn.Sequential):
 NormType = Enum('NormType', 'Batch BatchZero Weight Spectral Instance InstanceZero')
 
 # %% #e4aa7f8a
+def _nd_layer(prefix, ndim):
+    assert 1 <= ndim <= 3
+    return getattr(nn, f"{prefix}{ndim}d")
+
 def _get_norm(prefix, nf, ndim=2, zero=False, **kwargs):
     "Norm layer with `nf` features and `ndim` initialized depending on `norm_type`."
-    assert 1 <= ndim <= 3
-    bn = getattr(nn, f"{prefix}{ndim}d")(nf, **kwargs)
+    bn = _nd_layer(prefix, ndim)(nf, **kwargs)
     if bn.affine:
         bn.bias.data.fill_(1e-3)
         bn.weight.data.fill_(0. if zero else 1.)
@@ -229,58 +228,43 @@ def init_linear(m, act_func=None, init='auto', bias_std=0.01):
         if init == noop: init = getcallable(act_func, '__default_init__')
     if callable(init): init(m.weight)
 
-# %% #e6800585
-def _conv_func(ndim=2, transpose=False):
-    "Return the proper conv `ndim` function, potentially `transposed`."
-    assert 1 <= ndim <=3
-    return getattr(nn, f'Conv{"Transpose" if transpose else ""}{ndim}d')
-
 # %% #3e75b25f
 defaults.activation=nn.ReLU
 
 # %% #56f79d71
 class ConvLayer(nn.Sequential):
-    "Create a sequence of convolutional (`ni` to `nf`), ReLU (if `use_activ`) and `norm_type` layers."
+    "Convolution from `ni` to `nf` channels with optional normalization and activation."
     @delegates(nn.Conv2d)
     def __init__(self, ni, nf, ks=3, stride=1, padding=None, bias=None, ndim=2, norm_type=NormType.Batch, bn_1st=True,
                  act_cls=defaults.activation, transpose=False, init='auto', xtra=None, bias_std=0.01, **kwargs):
-        if padding is None: padding = ((ks-1)//2 if not transpose else 0)
-        bn = norm_type in (NormType.Batch, NormType.BatchZero)
-        inn = norm_type in (NormType.Instance, NormType.InstanceZero)
-        if bias is None: bias = not (bn or inn)
-        conv_func = _conv_func(ndim, transpose=transpose)
-        conv = conv_func(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
+        if padding is None: padding = 0 if transpose else (ks-1)//2
+        norm = None
+        if norm_type in (NormType.Batch, NormType.BatchZero): norm = BatchNorm(nf, ndim, norm_type)
+        elif norm_type in (NormType.Instance, NormType.InstanceZero): norm = InstanceNorm(nf, ndim, norm_type)
+        if bias is None: bias = norm is None
+        conv_cls = _nd_layer("ConvTranspose" if transpose else "Conv", ndim)
+        conv = conv_cls(ni, nf, kernel_size=ks, bias=bias, stride=stride, padding=padding, **kwargs)
         act = None if act_cls is None else act_cls()
         init_linear(conv, act, init=init, bias_std=bias_std)
-        if   norm_type==NormType.Weight:   conv = weight_norm(conv)
+        if norm_type==NormType.Weight: conv = weight_norm(conv)
         elif norm_type==NormType.Spectral: conv = spectral_norm(conv)
-        layers = [conv]
-        act_bn = []
-        if act is not None: act_bn.append(act)
-        if bn: act_bn.append(BatchNorm(nf, norm_type=norm_type, ndim=ndim))
-        if inn: act_bn.append(InstanceNorm(nf, norm_type=norm_type, ndim=ndim))
-        if bn_1st: act_bn.reverse()
-        layers += act_bn
-        if xtra: layers.append(xtra)
-        super().__init__(*layers)
+        post = (norm,act) if bn_1st else (act,norm)
+        super().__init__(*(layer for layer in (conv,*post,xtra) if layer is not None))
 
 # %% #6d29cf74
 def AdaptiveAvgPool(sz=1, ndim=2):
     "nn.AdaptiveAvgPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"AdaptiveAvgPool{ndim}d")(sz)
+    return _nd_layer("AdaptiveAvgPool", ndim)(sz)
 
 # %% #aba89a55
 def MaxPool(ks=2, stride=None, padding=0, ndim=2, ceil_mode=False):
     "nn.MaxPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"MaxPool{ndim}d")(ks, stride=stride, padding=padding)
+    return _nd_layer("MaxPool", ndim)(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
 
 # %% #2064935d
 def AvgPool(ks=2, stride=None, padding=0, ndim=2, ceil_mode=False):
     "nn.AvgPool layer for `ndim`"
-    assert 1 <= ndim <= 3
-    return getattr(nn, f"AvgPool{ndim}d")(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
+    return _nd_layer("AvgPool", ndim)(ks, stride=stride, padding=padding, ceil_mode=ceil_mode)
 
 # %% #23f4e092
 def trunc_normal_(x, mean=0., std=1.):
@@ -335,19 +319,13 @@ class PooledSelfAttention2d(Module):
         o = self.out(torch.bmm(h, beta.transpose(1,2)).view(-1, self.n_channels//2, x.shape[2], x.shape[3]))
         return self.gamma * o + x
 
-# %% #65612085
-def _conv1d_spect(ni:int, no:int, ks:int=1, stride:int=1, padding:int=0, bias:bool=False):
-    "Create and initialize a `nn.Conv1d` layer with spectral normalization."
-    conv = nn.Conv1d(ni, no, ks, stride=stride, padding=padding, bias=bias)
-    nn.init.kaiming_normal_(conv.weight)
-    if bias: conv.bias.data.zero_()
-    return spectral_norm(conv)
-
 # %% #09394290
 class SimpleSelfAttention(Module):
     def __init__(self, n_in:int, ks=1, sym=False):
         self.sym,self.n_in = sym,n_in
-        self.conv = _conv1d_spect(n_in, n_in, ks, padding=ks//2, bias=False)
+        conv = nn.Conv1d(n_in, n_in, ks, padding=ks//2, bias=False)
+        nn.init.kaiming_normal_(conv.weight)
+        self.conv = spectral_norm(conv)
         self.gamma = nn.Parameter(tensor([0.]))
 
     def forward(self,x):
@@ -455,59 +433,60 @@ class ProdLayer(Module):
 inplace_relu = partial(nn.ReLU, inplace=True)
 
 # %% #7f78b200
-def SEModule(ch, reduction, act_cls=defaults.activation):
-    nf = math.ceil(ch//reduction/8)*8
-    return SequentialEx(nn.AdaptiveAvgPool2d(1),
-                        ConvLayer(ch, nf, ks=1, norm_type=None, act_cls=act_cls),
-                        ConvLayer(nf, ch, ks=1, norm_type=None, act_cls=nn.Sigmoid),
+def SEModule(ch, reduction, act_cls=defaults.activation, ndim=2):
+    nf = max(8, math.ceil(ch//reduction/8)*8)
+    return SequentialEx(AdaptiveAvgPool(ndim=ndim),
+                        ConvLayer(ch, nf, ks=1, ndim=ndim, norm_type=None, act_cls=act_cls),
+                        ConvLayer(nf, ch, ks=1, ndim=ndim, norm_type=None, act_cls=nn.Sigmoid),
                         ProdLayer())
 
 # %% #41222e11
 class ResBlock(Module):
-    "Resnet block from `ni` to `nh` with `stride`"
+    "Residual block from `ni*expansion` to `nf*expansion` channels"
     @delegates(ConvLayer.__init__)
     def __init__(self, expansion, ni, nf, stride=1, groups=1, reduction=None, nh1=None, nh2=None, dw=False, g2=1,
                  sa=False, sym=False, norm_type=NormType.Batch, act_cls=defaults.activation, ndim=2, ks=3,
                  pool=AvgPool, pool_first=True, **kwargs):
-        norm2 = (NormType.BatchZero if norm_type==NormType.Batch else
-                 NormType.InstanceZero if norm_type==NormType.Instance else norm_type)
-        if nh2 is None: nh2 = nf
-        if nh1 is None: nh1 = nh2
+        norm2 = {NormType.Batch:NormType.BatchZero, NormType.Instance:NormType.InstanceZero}.get(norm_type, norm_type)
+        nh2 = ifnone(nh2, nf)
         nf,ni = nf*expansion,ni*expansion
-        k0 = dict(norm_type=norm_type, act_cls=act_cls, ndim=ndim, **kwargs)
-        k1 = dict(norm_type=norm2, act_cls=None, ndim=ndim, **kwargs)
-        convpath  = [ConvLayer(ni,  nh2, ks, stride=stride, groups=ni if dw else groups, **k0),
-                     ConvLayer(nh2,  nf, ks, groups=g2, **k1)
-        ] if expansion == 1 else [
-                     ConvLayer(ni,  nh1, 1, **k0),
-                     ConvLayer(nh1, nh2, ks, stride=stride, groups=nh1 if dw else groups, **k0),
-                     ConvLayer(nh2,  nf, 1, groups=g2, **k1)]
-        if reduction: convpath.append(SEModule(nf, reduction=reduction, act_cls=act_cls))
+        conv = partial(ConvLayer, norm_type=norm_type, act_cls=act_cls, ndim=ndim, **kwargs)
+        convpath = []
+        if expansion==1: nh1 = ni
+        else:
+            nh1 = ifnone(nh1, nh2)
+            convpath.append(conv(ni, nh1, 1))
+        convpath.append(conv(nh1, nh2, ks, stride=stride, groups=nh1 if dw else groups))
+        convpath.append(conv(nh2, nf, ks if expansion==1 else 1, groups=g2, norm_type=norm2, act_cls=None))
+        if reduction: convpath.append(SEModule(nf, reduction, act_cls, ndim))
         if sa: convpath.append(SimpleSelfAttention(nf,ks=1,sym=sym))
         self.convpath = nn.Sequential(*convpath)
         idpath = []
-        if ni!=nf: idpath.append(ConvLayer(ni, nf, 1, act_cls=None, ndim=ndim, **kwargs))
-        if stride!=1: idpath.insert((1,0)[pool_first], pool(stride, ndim=ndim, ceil_mode=True))
+        if ni!=nf: idpath.append(conv(ni, nf, 1, act_cls=None))
+        if stride!=1: idpath.insert(0 if pool_first else 1, pool(stride, ndim=ndim, ceil_mode=True))
         self.idpath = nn.Sequential(*idpath)
         self.act = defaults.activation(inplace=True) if act_cls is defaults.activation else act_cls()
 
     def forward(self, x): return self.act(self.convpath(x) + self.idpath(x))
 
 # %% #fc383839
+@delegates(ResBlock, but='nh1,nh2')
 def SEBlock(expansion, ni, nf, groups=1, reduction=16, stride=1, **kwargs):
     return ResBlock(expansion, ni, nf, stride=stride, groups=groups, reduction=reduction, nh1=nf*2, nh2=nf*expansion, **kwargs)
 
 # %% #20b0934f
+@delegates(ResBlock, but='nh2')
 def SEResNeXtBlock(expansion, ni, nf, groups=32, reduction=16, stride=1, base_width=4, **kwargs):
     w = math.floor(nf * (base_width / 64)) * groups
     return ResBlock(expansion, ni, nf, stride=stride, groups=groups, reduction=reduction, nh2=w, **kwargs)
 
 # %% #d24dd98e
-def SeparableBlock(expansion, ni, nf, reduction=16, stride=1, base_width=4, **kwargs):
+@delegates(ResBlock, but='nh2,dw')
+def SeparableBlock(expansion, ni, nf, reduction=16, stride=1, **kwargs):
     return ResBlock(expansion, ni, nf, stride=stride, reduction=reduction, nh2=nf*2, dw=True, **kwargs)
 
 # %% #46922dc7
-def _stack_tups(tuples, stack_dim=1):
+def _stack_tups(tuples, stack_dim):
     "Stack tuple of tensors along `stack_dim`"
     return tuple(torch.stack([t[i] for t in tuples], dim=stack_dim) for i in range_of(tuples[0]))
 
@@ -532,9 +511,7 @@ class TimeDistributed(Module):
         "input x with shape:(bs,seq_len,channels,width,height)"
         seq_len = tensors[0].shape[self.tdim]
         args_split = [torch.unbind(x, dim=self.tdim) for x in tensors]
-        out = []
-        for i in range(seq_len):
-            out.append(self.module(*[args[i] for args in args_split]), **kwargs)
+        out = [self.module(*[args[i] for args in args_split], **kwargs) for i in range(seq_len)]
         if isinstance(out[0], tuple):
             return _stack_tups(out, stack_dim=self.tdim)
         return torch.stack(out, dim=self.tdim)
@@ -548,70 +525,18 @@ class TimeDistributed(Module):
     def __repr__(self):
         return f'TimeDistributed({self.module})'
 
-# %% #b574069f
-from torch.jit import script
-
-# %% #ebf842f4
-@script
-def _swish_jit_fwd(x): return x.mul(torch.sigmoid(x))
-
-@script
-def _swish_jit_bwd(x, grad_output):
-    x_sigmoid = torch.sigmoid(x)
-    return grad_output * (x_sigmoid * (1 + x * (1 - x_sigmoid)))
-
-class _SwishJitAutoFn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, x):
-        ctx.save_for_backward(x)
-        return _swish_jit_fwd(x)
-
-    @staticmethod
-    def backward(ctx, grad_output):
-        x = ctx.saved_variables[0]
-        return _swish_jit_bwd(x, grad_output)
-
 # %% #58c329c4
-def swish(x, inplace=False): F.silu(x, inplace=inplace)
-
-# %% #68aa98c3
-class SwishJit(Module):
-    def forward(self, x): return _SwishJitAutoFn.apply(x)
-
-# %% #25af1caa
-@script
-def _mish_jit_fwd(x): return x.mul(torch.tanh(F.softplus(x)))
-
-@script
-def _mish_jit_bwd(x, grad_output):
-    x_sigmoid = torch.sigmoid(x)
-    x_tanh_sp = F.softplus(x).tanh()
-    return grad_output.mul(x_tanh_sp + x * x_sigmoid * (1 - x_tanh_sp * x_tanh_sp))
-
-class MishJitAutoFn(torch.autograd.Function):
-    @staticmethod
-    def forward(ctx, x):
-        ctx.save_for_backward(x)
-        return _mish_jit_fwd(x)
-
-    @staticmethod
-    def backward(ctx, grad_output):
-        x = ctx.saved_variables[0]
-        return _mish_jit_bwd(x, grad_output)
+def swish(x, inplace=False): return F.silu(x, inplace=inplace)
 
 # %% #6045af6e
 def mish(x, inplace=False): return F.mish(x, inplace=inplace)
-
-# %% #255c3485
-class MishJit(Module):
-    def forward(self, x): return MishJitAutoFn.apply(x)
 
 # %% #5da4007d
 Mish = nn.Mish
 Swish = nn.SiLU
 
 # %% #819daafd
-for o in swish,Swish,SwishJit,mish,Mish,MishJit: o.__default_init__ = kaiming_uniform_
+for o in swish,Swish,mish,Mish: o.__default_init__ = kaiming_uniform_
 
 # %% #6278d60f
 class ParameterModule(Module):

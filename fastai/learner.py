@@ -76,12 +76,6 @@ def _try_concat(o):
 _before_epoch = [event.before_fit, event.before_epoch]
 _after_epoch  = [event.after_epoch, event.after_fit]
 
-# %% #985a1076
-class _ConstantFunc():
-    "Returns a function that returns `o`"
-    def __init__(self, o): self.o = o
-    def __call__(self, *args, **kwargs): return self.o
-
 # %% #d40584de
 class SkipToEpoch(Callback):
     "Skip training up to `epoch`"
@@ -106,11 +100,12 @@ _loop = ['Start Fit', 'before_fit', 'Start Epoch Loop', 'before_epoch', 'Start T
 # %% #b50c27de
 class Learner(GetAttr):
     _default='model'
+    frozen_idx = 0
     def __init__(self,
         dls:DataLoaders, # `DataLoaders` containing fastai or PyTorch `DataLoader`s
         model:Callable, # PyTorch model for training or inference
         loss_func:Callable|None=None, # Loss function. Defaults to `dls` loss
-        opt_func:Optimizer|OptimWrapper=Adam, # Optimization function for training
+        opt_func:Callable|torch.optim.Optimizer=Adam, # Optimizer constructor or built PyTorch optimizer
         lr:float|slice=defaults.lr, # Default learning rate
         splitter:Callable=trainable_params, # Split model into parameter groups. Defaults to one parameter group
         cbs:Callback|MutableSequence|None=None, # `Callback`s to add to `Learner`
@@ -118,7 +113,7 @@ class Learner(GetAttr):
         path:str|Path|None=None, # Parent directory to save, load, and export models. Defaults to `dls` `path`
         model_dir:str|Path='models', # Subdirectory to save and load models
         wd:float|int|None=None, # Default weight decay
-        wd_bn_bias:bool=False, # Apply weight decay to normalization and bias parameters
+        wd_bn_bias:bool=False, # Apply weight decay to normalization parameters and biases (fastai optimizers only)
         train_bn:bool=True, # Train frozen normalization layers
         moms:tuple=(0.95,0.85,0.95), # Default momentum for schedulers
         default_cbs:bool=True # Include default `Callback`s
@@ -127,10 +122,9 @@ class Learner(GetAttr):
         if loss_func is None:
             loss_func = getattr(dls.train_ds, 'loss_func', None)
             assert loss_func is not None, "Could not infer loss function from the data, please pass a loss function."
-        self.dls,self.model = dls,model
-        store_attr(but='dls,model,cbs')
+        store_attr(but='cbs')
         self.training,self.create_mbar,self.logger,self.opt,self.cbs = False,True,print,None,L()
-        if default_cbs: self.add_cbs(L(defaults.callbacks))
+        if default_cbs: self.add_cbs(defaults.callbacks)
         self.add_cbs(cbs)
         self.lock = threading.Lock()
         self("after_create")
@@ -184,21 +178,15 @@ class Learner(GetAttr):
         if not hasattr(event, event_name): raise Exception(f'missing {event_name}')
         for cb in self.cbs.sorted('order'): cb(event_name)
 
-    def _bn_bias_state(self, with_bias): return norm_bias_params(self.model, with_bias).map(self.opt.state)
-
     def create_opt(self):
-        if isinstance(self.opt_func, partial):
-            if 'lr' in self.opt_func.keywords:
-                self.lr = self.opt_func.keywords['lr']
-        if isinstance(self.opt_func, OptimWrapper):
+        if isinstance(self.opt_func, partial) and 'lr' in self.opt_func.keywords:
+            self.lr = self.opt_func.keywords['lr']
+        if isinstance(self.opt_func, torch.optim.Optimizer):
             self.opt = self.opt_func
-            self.opt.clear_state()
-        else:
-            self.opt = self.opt_func(self.splitter(self.model), lr=self.lr)
-        if not self.wd_bn_bias:
-            for p in self._bn_bias_state(True ): p['do_wd'] = False
-        if self.train_bn:
-            for p in self._bn_bias_state(False): p['force_train'] = True
+            clear_opt(self.opt)
+        else: self.opt = create_optimizer(self.opt_func, self.splitter(self.model), self.lr)
+        if not self.wd_bn_bias and not is_torch_opt(self.opt):
+            for p in norm_bias_params(self.model): self.opt.state[p]['do_wd'] = False
 
     def _split(self, b):
         i = getattr(self.dls, 'n_inp', 1 if len(b)==1 else len(b)-1)
@@ -267,8 +255,8 @@ class Learner(GetAttr):
         with self.added_cbs(cbs):
             if reset_opt or not self.opt: self.create_opt()
             if wd is None: wd = self.wd
-            if wd is not None: self.opt.set_hypers(wd=wd)
-            self.opt.set_hypers(lr=self.lr if lr is None else lr)
+            if wd is not None: set_hyper(self.opt, 'wd', wd)
+            set_hyper(self.opt, 'lr', self.lr if lr is None else lr)
             self.n_epoch = n_epoch
             self._with_events(self._do_fit, 'fit', CancelFitException, self._end_cleanup)
 
@@ -277,7 +265,7 @@ class Learner(GetAttr):
     def __exit__(self, exc_type, exc_value, tb): self(_after_epoch)
 
     def validation_context(self, cbs=None, inner=False):
-        cms = [self.no_logging(),self.no_mbar(), self.lock]
+        cms = [self.lock, self.no_logging(), self.no_mbar()]
         if cbs: cms.append(self.added_cbs(cbs))
         if not inner: cms.append(self)
         return ContextManagers(cms)
@@ -296,7 +284,7 @@ class Learner(GetAttr):
         with_loss:bool=False, # Return per item loss with predictions
         act=None, # Apply activation to predictions, defaults to `self.loss_func`'s activation
         inner:bool=False, # If False, create progress bar, show logger, use temporary `cbs`
-        reorder:bool=True, # Reorder predictions on dataset indicies, if applicable
+        reorder:bool=True, # Restore dataset order for indexed loaders
         cbs:Callback|MutableSequence|None=None, # Temporary `Callback`s to apply during prediction
         **kwargs
     )-> tuple:
@@ -305,25 +293,21 @@ class Learner(GetAttr):
             try: len(dl)
             except TypeError as e:
                 raise TypeError(f"`dl` is {type(dl)} and doesn't have len(dl)")
-        if isinstance(dl, DataLoader):
-            if dl.drop_last: dl = dl.new(shuffle=False, drop_last=False)
-        if reorder and hasattr(dl, 'get_idxs'):
+        if isinstance(dl, DataLoader) and dl.drop_last: dl = dl.new(shuffle=False, drop_last=False)
+        reorder = reorder and hasattr(dl, 'get_idxs') and getattr(dl, 'indexed', True)
+        if reorder:
             idxs = dl.get_idxs()
-            dl = dl.new(get_idxs = _ConstantFunc(idxs))
+            dl = dl.new(get_idxs=partial(noop, idxs))
         cb = GatherPredsCallback(with_input=with_input, with_loss=with_loss, **kwargs)
         ctx_mgrs = self.validation_context(cbs=L(cbs)+[cb], inner=inner)
         if with_loss: ctx_mgrs.append(self.loss_not_reduced())
-        with ContextManagers(ctx_mgrs):
+        with ctx_mgrs:
             self._do_epoch_validate(dl=dl)
             if act is None: act = getcallable(self.loss_func, 'activation')
-            res = cb.all_tensors()
-            pred_i = 1 if with_input else 0
-            if res[pred_i] is not None:
-                res[pred_i] = act(res[pred_i])
-                if with_decoded: res.insert(pred_i+2, getcallable(self.loss_func, 'decodes')(res[pred_i]))
-            if reorder and hasattr(dl, 'get_idxs'): res = nested_reorder(res, tensor(idxs).argsort())
+            decode = getcallable(self.loss_func, 'decodes') if with_decoded else None
+            res = cb.all_tensors(act, decode)
+            if reorder: res = nested_reorder(res, tensor(idxs).argsort())
             return tuple(res)
-        self._end_cleanup()
 
     def predict(self, item, rm_type_tfms=None, with_input=False):
         dl = self.dls.test_dl([item], rm_type_tfms=rm_type_tfms, num_workers=0)
@@ -574,7 +558,7 @@ class Recorder(Callback):
         mets = self._train_mets if self.training else self._valid_mets
         for met in mets: met.accumulate(self.learn)
         if not self.training: return
-        self.lrs.append(self.opt.hypers[-1]['lr'])
+        self.lrs.append(self.opt.param_groups[-1]['lr'])
         self.losses.append(self.smooth_loss.value)
         self.learn.smooth_loss = self.smooth_loss.value
 
@@ -661,8 +645,9 @@ if CastToTensor not in defaults.callbacks: defaults.callbacks.append(CastToTenso
 @patch
 def freeze_to(self:Learner, n):
     if self.opt is None: self.create_opt()
-    self.opt.freeze_to(n)
-    self.opt.clear_state()
+    train = set(norm_bias_params(self.model, with_bias=False)) if self.train_bn else ()
+    self.frozen_idx = freeze_groups(self.opt, n, train)
+    clear_opt(self.opt)
 
 @patch
 def freeze(self:Learner): self.freeze_to(-1)
@@ -679,22 +664,21 @@ add_docs(Learner,
 @patch
 def tta(self:Learner, ds_idx=1, dl=None, n=4, item_tfms=None, batch_tfms=None, beta=0.25, use_max=False):
     "Return predictions on the `ds_idx` dataset or `dl` using Test Time Augmentation"
-    if dl is None: dl = self.dls[ds_idx].new(shuffled=False, drop_last=False)
+    if dl is None: dl = self.dls[ds_idx].new(shuffle=False, drop_last=False)
     if item_tfms is not None or batch_tfms is not None: dl = dl.new(after_item=item_tfms, after_batch=batch_tfms)
     try:
         self(_before_epoch)
         with dl.dataset.set_split_idx(0), self.no_mbar():
-            if hasattr(self,'progress'): self.progress.mbar = master_bar(list(range(n)))
+            epochs = range(n)
+            if hasattr(self, 'progress'): epochs = self.progress.mbar = master_bar(epochs)
             aug_preds = []
-            for i in self.progress.mbar if hasattr(self,'progress') else range(n):
-                self.epoch = i #To keep track of progress on mbar since the progress callback will use self.epoch
-                aug_preds.append(self.get_preds(dl=dl, inner=True)[0][None])
-        aug_preds = torch.cat(aug_preds)
-        aug_preds = aug_preds.max(0)[0] if use_max else aug_preds.mean(0)
+            # Progress callbacks use self.epoch to track the augmented passes.
+            for self.epoch in epochs: aug_preds.append(self.get_preds(dl=dl, inner=True)[0])
         self.epoch = n
         with dl.dataset.set_split_idx(1): preds,targs = self.get_preds(dl=dl, inner=True)
     finally: self(event.after_fit)
 
-    if use_max: return torch.stack([preds, aug_preds], 0).max(0)[0],targs
-    preds = (aug_preds,preds) if beta is None else torch.lerp(aug_preds, preds, beta)
+    if use_max: return torch.stack([*aug_preds, preds]).amax(0),targs
+    avg = torch.stack(aug_preds).mean(0)
+    preds = (avg,preds) if beta is None else torch.lerp(avg, preds, beta)
     return preds,targs

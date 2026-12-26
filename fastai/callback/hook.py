@@ -91,15 +91,17 @@ def model_sizes(m, size=(64,64)):
 
 # %% #c4e83e37
 def num_features_model(m):
-    "Return the number of output features for `m`."
-    sz,ch_in = 32,in_channels(m)
-    while True:
-        #Trying for a few sizes in case the model requires a big input size.
-        try:
-            return model_sizes(m, (sz,sz))[-1][1]
-        except Exception as e:
-            sz *= 2
-            if sz > 2048: raise e
+    "Return the output channel count for `m` without changing its modules' training flags."
+    modes = [(o, o.training) for o in m.modules()]
+    sz = 32
+    try:
+        while True:
+            try: return dummy_eval(m, (sz,sz)).shape[1]
+            except Exception:
+                if sz >= 2048: raise
+                sz *= 2
+    finally:
+        for o,training in modes: o.training = training
 
 # %% #aeaa55a9
 def has_params(m):
@@ -187,15 +189,14 @@ def module_summary(learn, *xb):
     res += "=" * n + "\n"
     res += f"{'Layer (type)':<20} {'Output Shape':<20} {'Param #':<10} {'Trainable':<10}\n"
     res += "=" * n
-    ps,trn_ps,j = 0,0,0
+    ps,trn_ps = 0,0
     infos = [o for o in infos if o is not None] #see comment in previous cell
     prev_sz = None
     for typ,np,trn,sz,chnged in infos:
         if sz is None: continue
-        if j == 0:
-            res += f'\n{"":<20} {_print_shapes(sz, bs)[:19]:<20}' # to avoid a double line at the top
-        if not chnged and not prev_sz == sz and j > 0: res += "\n" + "_" * n + "\n" + f'{"":<20} {_print_shapes(sz, bs)[:19]:<20}'
-        j = 1
+        if prev_sz is None or (not chnged and prev_sz != sz):
+            if prev_sz is not None: res += "\n" + "_" * n
+            res += f'\n{"":<20} {_print_shapes(sz, bs)[:19]:<20}'
         res += f"\n{typ:<20} {'':<20} {np:<10} {str(trn):<10}"
         if np != '':
             ps += np
@@ -215,7 +216,7 @@ def summary(self:Learner):
     res = module_summary(self, *xb)
     res += f"Optimizer used: {self.opt_func}\nLoss function: {self.loss_func}\n\n"
     if self.opt is not None:
-        res += f"Model " + ("unfrozen\n\n" if self.opt.frozen_idx==0 else f"frozen up to parameter group #{self.opt.frozen_idx}\n\n")
+        res += f"Model " + ("unfrozen\n\n" if self.frozen_idx==0 else f"frozen up to parameter group #{self.frozen_idx}\n\n")
     res += "Callbacks:\n" + '\n'.join(f"  - {cb}" for cb in self.cbs.sorted('order'))
     return PrettyString(res)
 
@@ -243,19 +244,12 @@ class ActivationStats(HookCallback):
     
     def hook_multi_ouput(self,o_tuple):
         "For outputs of RNN which are [nested] tuples of tensors"
-        res = []
-        for o in self._flatten_tuple(o_tuple):
-            if not(isinstance(o, Tensor)): continue
-            res.append(self.hook(None, None, o))
-        return res
+        return [self.hook(None, None, o) for o in self._flatten_tuple(o_tuple) if isinstance(o, Tensor)]
 
     def _flatten_tuple(self, o_tuple):
-        "Recursively flatten a [nested] tuple"
-        res = []
-        for it in o_tuple:
-            if isinstance(it, tuple): res += self._flatten_tuple(it)
-            else: res += [it]
-        return tuple(res)
+        for o in o_tuple:
+            if isinstance(o, tuple): yield from self._flatten_tuple(o)
+            else: yield o
 
     def after_batch(self):
         "Take the stored results and puts it in `self.stats`"

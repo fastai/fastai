@@ -15,9 +15,8 @@ __all__ = ['norm_types', 'setup_cuda', 'subplots', 'show_image', 'show_titled_im
            'np_func', 'Module', 'get_model', 'one_hot', 'one_hot_decode', 'params', 'trainable_params',
            'norm_bias_params', 'batch_to_samples', 'logit', 'num_distrib', 'rank_distrib', 'distrib_barrier',
            'base_doc', 'doc', 'nested_reorder', 'flatten_check', 'make_cross_image', 'show_image_batch',
-           'requires_grad', 'init_default', 'cond_init', 'apply_leaf', 'apply_init', 'script_use_ctx',
-           'script_save_ctx', 'script_fwd', 'script_bwd', 'grad_module', 'ismin_torch', 'notmax_torch', 'progress_bar',
-           'master_bar']
+           'requires_grad', 'init_default', 'cond_init', 'apply_leaf', 'apply_init', 'grad_module', 'ismin_torch',
+           'notmax_torch', 'progress_bar', 'master_bar']
 
 # %% #a5f202c7
 from .imports import *
@@ -70,14 +69,12 @@ def show_image(im, ax=None, figsize=None, title=None, ctx=None, **kwargs):
     # Handle pytorch axis order
     if hasattrs(im, ('data','cpu','permute')):
         im = im.data.cpu()
-        if im.shape[0]<5: im=im.permute(1,2,0)
-    elif not isinstance(im,np.ndarray): im=array(im)
-    # Handle 1-channel images
-    if im.shape[-1]==1: im=im[...,0]
-
+        if im.ndim==3 and im.shape[0]<5: im = im.permute(1,2,0)
+    elif not isinstance(im,np.ndarray): im = array(im)
     ax = ifnone(ax,ctx)
-    if figsize is None: figsize = (_fig_bounds(im.shape[0]), _fig_bounds(im.shape[1]))
-    if ax is None: _,ax = plt.subplots(figsize=figsize)
+    if ax is None:
+        if figsize is None: figsize = (_fig_bounds(im.shape[0]), _fig_bounds(im.shape[1]))
+        _,ax = plt.subplots(figsize=figsize)
     ax.imshow(im, **kwargs)
     if title is not None: ax.set_title(title)
     ax.axis('off')
@@ -344,11 +341,6 @@ def _rebuild_from_type(func, type, args, dict):
     ret.__dict__ = dict
     return ret
 
-# %% #948f8807
-def _find_args(x):
-    x0 = x[0] if is_listy(x[0]) and x[0] else x
-    return [a for a in x0 if hasattr(a,'__dict__')]
-
 # %% #eef438c6
 class TensorBase(Tensor):
     "A `Tensor` which support subclass pickling, and maintains metadata when casting or after methods"
@@ -381,9 +373,12 @@ class TensorBase(Tensor):
         if cls.debug and func.__name__ not in ('__str__','__repr__'): print(func, types, args, kwargs)
         if _torch_handled(args, cls._opt, func): types = (torch.Tensor,)
         res = super().__torch_function__(func, types, args, ifnone(kwargs, {}))
-        dict_objs = _find_args(args) if args else _find_args(list(kwargs.values()))
-        if issubclass(type(res),TensorBase) and dict_objs: res.set_meta(dict_objs[0],as_copy=True)
-        elif dict_objs and is_listy(res): [r.set_meta(dict_objs[0],as_copy=True) for r in res if issubclass(type(r),TensorBase)]
+        args = args or list(kwargs.values())
+        if is_listy(args[0]) and args[0]: args = args[0]
+        src = first(a for a in args if hasattr(a, '__dict__'))
+        if src is not None:
+            for r in res if is_listy(res) else (res,):
+                if isinstance(r, TensorBase): r.set_meta(src, as_copy=True)
         return res
 
     def new_tensor(self, size, dtype=None, device=None, requires_grad=False):
@@ -407,14 +402,6 @@ class TensorBase(Tensor):
     def clone(self, *, memory_format=None):
         cls = type(self)
         return self.as_subclass(Tensor).clone(memory_format=memory_format).as_subclass(cls)
-
-    def new_empty(self, size, *, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False):
-        cls = type(self)
-        if _torch_version < _torch_113 and layout is None:
-            layout = torch.strided
-        if _torch_version < _torch_112:
-            return super().new_empty(size, dtype=dtype, layout=layout, device=device, pin_memory=pin_memory, requires_grad=requires_grad)
-        return self.as_subclass(Tensor).new_empty(size, dtype=dtype, layout=layout, device=device, pin_memory=pin_memory, requires_grad=requires_grad).as_subclass(cls)
 
     def new_empty(self, *size, dtype=None, layout=None, device=None, pin_memory=False, requires_grad=False):
         cls = type(self)
@@ -737,25 +724,20 @@ def distrib_barrier():
     "Place a synchronization barrier in distributed training"
     if num_distrib() > 1 and torch.distributed.is_initialized(): torch.distributed.barrier()
 
-# %% #564460b2
-# Saving arrays requires pytables - optional dependency
-try: import tables
-except: pass
-
-# %% #551d57b7
-def _comp_filter(lib='lz4',lvl=3): return tables.Filters(complib=f'blosc:{lib}', complevel=lvl)
-
 # %% #ce09bac5
 @patch
 def save_array(p:Path, o, complib='lz4', lvl=3):
-    "Save numpy array to a compressed `pytables` file, using compression level `lvl`"
+    "Save a NumPy array or tensor with PyTables at compression level `lvl`."
+    import tables
     if isinstance(o,Tensor): o = to_np(o)
-    with tables.open_file(p, mode='w', filters=_comp_filter(lib=complib,lvl=lvl)) as f: f.create_carray('/', 'data', obj=o)
+    filters = tables.Filters(complib=f'blosc:{complib}', complevel=lvl)
+    with tables.open_file(p, mode='w', filters=filters) as f: f.create_carray('/', 'data', obj=o)
 
 # %% #02c5a861
 @patch
 def load_array(p:Path):
-    "Save numpy array to a `pytables` file"
+    "Load a NumPy array saved by `Path.save_array` with PyTables."
+    import tables
     with tables.open_file(p, 'r') as f: return f.root.data.read()
 
 # %% #0b1e9072
@@ -807,11 +789,10 @@ def make_cross_image(bw=True):
 # %% #968f5cd7
 def show_image_batch(b, show=show_titled_image, items=9, cols=3, figsize=None, **kwargs):
     "Display batch `b` in a grid of size `items` with `cols` width"
-    if items<cols: cols=items
+    cols = min(items, cols)
     rows = (items+cols-1) // cols
-    if figsize is None: figsize = (cols*3, rows*3)
-    fig,axs = plt.subplots(rows, cols, figsize=figsize)
-    for *o,ax in zip(*to_cpu(b), axs.flatten()): show(o, ax=ax, **kwargs)
+    _,axs = subplots(rows, cols, figsize=figsize)
+    for *o,ax in zip(*to_cpu(b), axs.flat): show(o, ax=ax, **kwargs)
 
 # %% #8c62d368
 def requires_grad(m):
@@ -843,38 +824,6 @@ def apply_leaf(m, f):
 def apply_init(m, func=nn.init.kaiming_normal_):
     "Initialize all non-batchnorm layers of `m` with `func`."
     apply_leaf(m, partial(cond_init, func=func))
-
-# %% #26b6915c
-def script_use_ctx(f):
-    "Decorator: create jit script and pass everything in `ctx.saved_variables to `f`, after `*args`"
-    sf = torch.jit.script(f)
-    def _f(ctx, *args, **kwargs): return sf(*args, *ctx.saved_variables, **kwargs)
-    return update_wrapper(_f,f)
-
-# %% #0c96ea49
-def script_save_ctx(static, *argidx):
-    "Decorator: create jit script and save args with indices `argidx` using `ctx.save_for_backward`"
-    def _dec(f):
-        sf = torch.jit.script(f)
-        def _f(ctx, *args, **kwargs):
-            if argidx:
-                save = [args[o] for o in argidx]
-                ctx.save_for_backward(*save)
-            if not argidx: args = [ctx]+args
-            return sf(*args, **kwargs)
-        if static: _f = staticmethod(_f)
-        return update_wrapper(_f,f)
-    return _dec
-
-# %% #65f5e777
-def script_fwd(*argidx):
-    "Decorator: create static jit script and save args with indices `argidx` using `ctx.save_for_backward`"
-    return script_save_ctx(True, *argidx)
-
-# %% #773195ea
-def script_bwd(f):
-    "Decorator: create static jit script and pass everything in `ctx.saved_variables to `f`, after `*args`"
-    return staticmethod(script_use_ctx(f))
 
 # %% #d28daf91
 def grad_module(cls):
