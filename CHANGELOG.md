@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.11
+
+### New Features
+
+- Use the archive cache's filenames and finish training progress bars once ([#4244](https://github.com/fastai/fastai/pull/4244)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.10
 
 ### Bug Fixes
