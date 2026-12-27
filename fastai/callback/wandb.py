@@ -14,6 +14,7 @@ from ..text.data import TensorText
 from ..tabular.all import Tabular
 from .hook import total_params
 from .tracker import SaveModelCallback
+from contextlib import suppress
 
 # %% #a216c4e8
 import wandb
@@ -158,7 +159,7 @@ def gather_args(self:Learner):
         args.update({f'input {n+1} dim {i+1}':d for n in range(n_inp) for i,d in enumerate(list(detuplify(xb[n]).shape))})
     except: print(f'Could not gather input dimensions')
     # other useful information
-    with ignore_exceptions():
+    with suppress(Exception):
         args['batch size'] = self.dls.bs
         args['batch per epoch'] = len(self.dls.train)
         args['model parameters'] = total_params(self.model)[0]
