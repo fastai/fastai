@@ -34,6 +34,10 @@ class GradientAccumulation(Callback):
         self.count += find_bs(self.learn.yb)
         if self.count<self.n_acc: raise CancelBatchException() # skip step/zero_grad
         else: self.count=0
+    def after_fit(self):
+        "Discard unfinished gradients so they don't affect the next fit"
+        if getattr(self, 'count', 0): self.model.zero_grad()
+        self.count=0
 
 # %% #3b53eb46
 class GradientClip(Callback):
