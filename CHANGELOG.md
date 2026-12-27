@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.10
+
+### Bug Fixes
+
+- Allow interrupts during W&B metadata collection ([#4243](https://github.com/fastai/fastai/pull/4243)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.9
 
 ### Bug Fixes
