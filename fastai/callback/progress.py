@@ -18,7 +18,7 @@ class ProgressCallback(Callback):
 
     def before_fit(self):
         assert hasattr(self.learn, 'recorder')
-        if self.create_mbar: self.mbar = master_bar(list(range(self.n_epoch)))
+        if self.create_mbar: self.mbar = master_bar(total=self.n_epoch)
         if self.learn.logger != noop:
             self.old_logger,self.learn.logger = self.logger,self._write_stats
             self._write_stats(self.recorder.metric_names)
@@ -29,19 +29,19 @@ class ProgressCallback(Callback):
 
     def before_train(self):    self._launch_pbar()
     def before_validate(self): self._launch_pbar()
-    def after_train(self):     self.pbar.on_iter_end()
-    def after_validate(self):  self.pbar.on_iter_end()
+    def after_train(self):     self.pbar.finish()
+    def after_validate(self):  self.pbar.finish()
     def after_batch(self):
         self.pbar.update(self.iter+1)
         if hasattr(self, 'smooth_loss'): self.pbar.comment = f'{self.smooth_loss.item():.4f}'
 
     def _launch_pbar(self):
-        self.pbar = progress_bar(self.dl, parent=getattr(self, 'mbar', None), leave=False)
+        self.pbar = progress_bar(total=len(self.dl), parent=getattr(self, 'mbar', None), leave=False)
         self.pbar.update(0)
 
     def after_fit(self):
         if getattr(self, 'mbar', False):
-            self.mbar.on_iter_end()
+            self.mbar.finish()
             delattr(self, 'mbar')
         if hasattr(self, 'old_logger'): self.learn.logger = self.old_logger
 
