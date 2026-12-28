@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.12
+
+### Bug Fixes
+
+- Honor tok_text_col and tokenizer classes in text data loaders ([#4245](https://github.com/fastai/fastai/pull/4245)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.11
 
 ### New Features
