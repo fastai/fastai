@@ -187,7 +187,6 @@ fn_lengths_pkl = 'lengths.pkl'
 def tokenize_files(files, path, output_dir, output_names=None, *, n_workers=defaults.cpus, rules=None, tok=None,
                    encoding='utf8', skip_if_exists=False):
     "Tokenize text `files` in parallel using `n_workers`"
-    if tok is None: tok = WordTokenizer()
     output_dir = Path(output_dir)
     if skip_if_exists and (output_dir/fn_counter_pkl).exists(): return output_dir
     output_dir.mkdir(exist_ok=True)
@@ -275,35 +274,31 @@ class Tokenizer(Transform):
     "Provides a consistent `Transform` interface to tokenizers operating on `DataFrame`s and folders"
     input_types = (str, list, L, tuple, Path)
     def __init__(self, tok, rules=None, counter=None, lengths=None, mode=None, sep=' '):
-        if isinstance(tok,type): tok=tok()
+        tok = instantiate(ifnone(tok, WordTokenizer))
         store_attr('tok,counter,lengths,mode,sep')
         self.rules = defaults.text_proc_rules if rules is None else rules
 
     @classmethod
-    @delegates(tokenize_df, keep=True)
+    @delegated(tokenize_df, keep=True)
     def from_df(cls, text_cols, tok=None, rules=None, sep=' ', **kwargs):
-        if tok is None: tok = WordTokenizer()
-        res = cls(tok, rules=rules, mode='df')
-        res.kwargs,res.train_setup = merge({'tok': tok}, kwargs),False
-        res.text_cols,res.sep = text_cols,sep
-        default_val = inspect.signature(tokenize_df).parameters['tok_text_col'].default
-        res.tok_text_col = kwargs.get('tok_text_col', default_val)
+        res = cls(tok, rules=rules, mode='df', sep=sep)
+        res.kwargs,res.train_setup = kwargs,False
+        res.text_cols,res.tok_text_col = text_cols,kwargs['tok_text_col']
         return res
 
     @classmethod
     @delegates(tokenize_folder, keep=True)
     def from_folder(cls, path, tok=None, rules=None, **kwargs):
-        path = Path(path)
-        if tok is None: tok = WordTokenizer()
-        output_dir = tokenize_folder(path, tok=tok, rules=rules, **kwargs)
-        res = cls(tok, counter=load_pickle(output_dir/fn_counter_pkl),
-                  lengths=load_pickle(output_dir/fn_lengths_pkl), rules=rules, mode='folder')
-        res.path,res.output_dir = path,output_dir
+        res = cls(tok, rules=rules, mode='folder')
+        res.path = Path(path)
+        res.output_dir = tokenize_folder(res.path, tok=res.tok, rules=res.rules, **kwargs)
+        res.counter = load_pickle(res.output_dir/fn_counter_pkl)
+        res.lengths = load_pickle(res.output_dir/fn_lengths_pkl)
         return res
 
     def setups(self, dsets):
         if not self.mode == 'df' or not isinstance(dsets.items, pd.DataFrame): return
-        dsets.items,count = tokenize_df(dsets.items, self.text_cols, rules=self.rules, **self.kwargs)
+        dsets.items,count = tokenize_df(dsets.items, self.text_cols, tok=self.tok, rules=self.rules, **self.kwargs)
         if self.counter is None: self.counter = count
         if self.lengths is None: self.lengths = dsets.items[f'{self.tok_text_col}_length'].values
         return dsets
