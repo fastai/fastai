@@ -19,4 +19,4 @@ jobs:
       url: ${{ steps.docs.outputs.page_url }}
     steps:
     - id: docs
-      uses: AnswerDotAI/workflows/octavo-docs@master
+      uses: AnswerDotAI/workflows/ship-docs@master
