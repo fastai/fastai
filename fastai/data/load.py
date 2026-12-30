@@ -34,7 +34,31 @@ class _FakeLoader:
         store_attr()
         if sys.platform == 'darwin' or (sys.platform == 'win32' and IN_NOTEBOOK): self.num_workers = 0
 
-    def __iter__(self): return iter(self.d.create_batches(self.d.sample()))
+    _iterator,_idx_queues = None,None
+    def __getstate__(self):
+        state = dict(self.__dict__, _iterator=None)
+        if self._iterator is not None: state['_idx_queues'] = None
+        return state
+
+    def __iter__(self):
+        if self._idx_queues is not None and self.num_workers:
+            if getattr(self, '_started', False):
+                self.idxs = pickle.loads(self._idx_queues[get_worker_info().id].get())
+            self._started = True
+        return iter(self.d.create_batches(self.d.sample()))
+
+    def batches(self):
+        if not self.persistent_workers or not self.num_workers: return _loaders[self.num_workers==0](self)
+        if self._iterator is None:
+            self._idx_queues = [self.multiprocessing_context.Queue() for _ in range(self.num_workers)]
+            for q in self._idx_queues: q.cancel_join_thread() # A failed worker may never read its indices
+            self._iterator = _MultiProcessingDataLoaderIter(self)
+        else:
+            # Workers keep a copy of the loader, but get_idxs runs in the parent each epoch.
+            data = pickle.dumps(self.idxs)
+            for q in self._idx_queues: q.put(data)
+            self._iterator._reset(self)
+        return self._iterator
 
     @property
     def multiprocessing_context(self): return (None,multiprocessing)[self.num_workers>0]
@@ -120,14 +144,14 @@ class DataLoader(GetAttr):
     
     def sample(self):
         info = get_worker_info()
-        if info is None or info.dataset is not self.fake_l: return iter(self.__idxs)
-        return (b for i,b in enumerate(self.__idxs) if i//(self.bs or 1)%info.num_workers==info.id)
+        if info is None or info.dataset is not self.fake_l: return iter(self.fake_l.idxs)
+        return (b for i,b in enumerate(self.fake_l.idxs) if i//(self.bs or 1)%info.num_workers==info.id)
 
     def __iter__(self):
         self.randomize()
         self.before_iter()
-        self.__idxs=self.get_idxs() # called in context of main process (not workers/subprocesses)
-        for b in _loaders[self.fake_l.num_workers==0](self.fake_l):
+        self.fake_l.idxs=self.get_idxs() # called in context of main process (not workers/subprocesses)
+        for b in self.fake_l.batches():
             # pin_memory causes tuples to be converted to lists, so convert them back to tuples
             if self.pin_memory and type(b) == list: b = tuple(b)
             if self.device is not None: b = to_device(b, self.device)
