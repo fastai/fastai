@@ -145,7 +145,10 @@ class Learner(GetAttr):
         return self
 
     def add_cb(self, cb):
-        if isinstance(cb, type): cb = cb()
+        if isinstance(cb, type):
+            if any(type(o) is cb for o in self.cbs): return self
+            cb = cb()
+        elif any(o is cb for o in self.cbs): return self
         cb.learn = self
         setattr(self, cb.name, cb)
         self.cbs.append(cb)
@@ -161,9 +164,11 @@ class Learner(GetAttr):
 
     @contextmanager
     def added_cbs(self, cbs):
+        n = len(self.cbs)
         self.add_cbs(cbs)
+        added = self.cbs[n:]
         try: yield
-        finally: self.remove_cbs(cbs)
+        finally: self.remove_cbs(added)
 
     @contextmanager
     def removed_cbs(self, cbs):
@@ -356,7 +361,7 @@ Learner.x,Learner.y = add_props(lambda i,x: detuplify((x.xb,x.yb)[i]))
 # %% #67008b26
 add_docs(Learner, "Group together a `model`, some `dls` and a `loss_func` to handle training",
     add_cbs="Add `cbs` to the list of `Callback` and register `self` as their learner",
-    add_cb="Add `cb` to the list of `Callback` and register `self` as their learner",
+    add_cb="Register `cb` once. Pass distinct instances to use multiple callbacks of the same class.",
     remove_cbs="Remove `cbs` from the list of `Callback` and deregister `self` as their learner",
     remove_cb="Add `cb` from the list of `Callback` and deregister `self` as their learner",
     added_cbs="Context manage that temporarily adds `cbs`",
