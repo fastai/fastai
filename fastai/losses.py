@@ -205,11 +205,11 @@ class LabelSmoothingCrossEntropy(Module):
 
     def activation(self, out:Tensor) -> Tensor: 
         "`F.log_softmax`'s fused activation function applied to model output"
-        return F.softmax(out, dim=-1)
+        return F.softmax(out, dim=1)
     
     def decodes(self, out:Tensor) -> Tensor:
         "Converts model output to target format"
-        return out.argmax(dim=-1)
+        return out.argmax(dim=1)
 
 # %% #cf2fc819
 @delegates()
