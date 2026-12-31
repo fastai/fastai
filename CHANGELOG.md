@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 2.9.13
+
+### Breaking Changes
+
+- Pass the original input directly to SequentialEx skip layers ([#4254](https://github.com/fastai/fastai/pull/4254)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 2.9.12
 
 ### Bug Fixes
