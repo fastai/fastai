@@ -29,7 +29,7 @@ dev = ['fastship', 'ipywidgets', 'lightning', 'transformers', 'sentencepiece', '
 configure_accelerate = "fastai.distributed:configure_accelerate"
 
 [tool.setuptools.packages.find]
-include = ["fastai"]
+include = ["fastai*"]
 
 [tool.chkstyle]
 skip_paths = ["_modidx.py"]
