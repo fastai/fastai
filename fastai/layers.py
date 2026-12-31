@@ -10,7 +10,7 @@ __all__ = ['NormType', 'inplace_relu', 'Mish', 'Swish', 'module', 'Identity', 'L
            'AdaptiveConcatPool2d', 'PoolType', 'adaptive_pool', 'PoolFlatten', 'BatchNorm', 'InstanceNorm',
            'BatchNorm1dFlat', 'LinBnDrop', 'sigmoid', 'sigmoid_', 'vleaky_relu', 'init_default', 'init_linear',
            'ConvLayer', 'AdaptiveAvgPool', 'MaxPool', 'AvgPool', 'trunc_normal_', 'Embedding', 'SelfAttention',
-           'PooledSelfAttention2d', 'SimpleSelfAttention', 'icnr_init', 'PixelShuffle_ICNR', 'sequential',
+           'PooledSelfAttention2d', 'SimpleSelfAttention', 'icnr_init', 'PixelShuffle_ICNR', 'sequential', 'WithOrig',
            'SequentialEx', 'MergeLayer', 'Cat', 'SimpleCNN', 'ProdLayer', 'SEModule', 'ResBlock', 'SEBlock',
            'SEResNeXtBlock', 'SeparableBlock', 'TimeDistributed', 'swish', 'mish', 'ParameterModule',
            'children_and_parameters', 'has_children', 'flatten_model', 'NoneReduce', 'in_channels']
@@ -379,18 +379,16 @@ def sequential(*args):
     return nn.Sequential(*args)
 
 # %% #ffe2f34c
+class WithOrig(Module):
+    "A layer whose `forward(x, orig)` receives the current value and the input to `SequentialEx`."
+
 class SequentialEx(Module):
-    "Like `nn.Sequential`, but with ModuleList semantics, and can access module input"
+    "Apply layers in order, passing the original input to `WithOrig` layers."
     def __init__(self, *layers): self.layers = nn.ModuleList(layers)
 
     def forward(self, x):
         res = x
-        for l in self.layers:
-            res.orig = x
-            nres = l(res)
-            # We have to remove res.orig to avoid hanging refs and therefore memory leaks
-            res.orig, nres.orig = None, None
-            res = nres
+        for layer in self.layers: res = layer(res, x) if isinstance(layer, WithOrig) else layer(res)
         return res
 
     def __getitem__(self,i): return self.layers[i]
@@ -399,10 +397,10 @@ class SequentialEx(Module):
     def insert(self,i,l):    return self.layers.insert(i,l)
 
 # %% #0361dbb5
-class MergeLayer(Module):
-    "Merge a shortcut with the result of the module by adding them or concatenating them if `dense=True`."
+class MergeLayer(WithOrig):
+    "Add the original input or concatenate it along the channel dimension if `dense=True`."
     def __init__(self, dense:bool=False): self.dense=dense
-    def forward(self, x): return torch.cat([x,x.orig], dim=1) if self.dense else (x+x.orig)
+    def forward(self, x, orig): return torch.cat([x, orig], dim=1) if self.dense else x + orig
 
 # %% #8c08b0de
 class Cat(nn.ModuleList):
@@ -425,9 +423,9 @@ class SimpleCNN(nn.Sequential):
         super().__init__(*layers)
 
 # %% #77636dfb
-class ProdLayer(Module):
-    "Merge a shortcut with the result of the module by multiplying them."
-    def forward(self, x): return x * x.orig
+class ProdLayer(WithOrig):
+    "Multiply the previous layer’s output by the original input."
+    def forward(self, x, orig): return x * orig
 
 # %% #d3451548
 inplace_relu = partial(nn.ReLU, inplace=True)

@@ -45,13 +45,12 @@ class UnetBlock(Module):
         return self.conv2(self.conv1(cat_x))
 
 # %% #e32fdcfe
-class ResizeToOrig(Module):
-    "Merge a shortcut with the result of the module by adding them or concatenating them if `dense=True`."
+class ResizeToOrig(WithOrig):
+    "Resize a feature map to the original input’s spatial dimensions."
     def __init__(self, mode='nearest'): self.mode = mode
-    def forward(self, x):
-        if x.orig.shape[-2:] != x.shape[-2:]:
-            x = F.interpolate(x, x.orig.shape[-2:], mode=self.mode)
-        return x
+    def forward(self, x, orig):
+        size = orig.shape[-2:]
+        return x if x.shape[-2:] == size else F.interpolate(x, size, mode=self.mode)
 
 # %% #b561880c
 class DynamicUnet(SequentialEx):
