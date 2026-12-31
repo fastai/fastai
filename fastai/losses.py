@@ -107,7 +107,9 @@ class FocalLoss(Module):
     def forward(self, inp:Tensor, targ:Tensor) -> Tensor:
         "Applies focal loss based on https://arxiv.org/pdf/1708.02002.pdf"
         ce_loss = F.cross_entropy(inp, targ, weight=self.weight, reduction="none")
-        p_t = torch.exp(-ce_loss)
+        # Class weights scale the loss, not the probability used for focusing.
+        ce_unweighted = ce_loss if self.weight is None else F.cross_entropy(inp, targ, reduction="none")
+        p_t = torch.exp(-ce_unweighted)
         return reduce_loss((1 - p_t)**self.gamma * ce_loss, self.reduction)
 
 
