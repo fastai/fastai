@@ -436,6 +436,7 @@ class Lookahead(GetAttr):
         return dict(self.opt.state_dict(), count=self.count, slow_weights=self.slow_weights)
 
     def load_state_dict(self, sd):
+        sd = sd.copy()
         self.count = sd.pop('count')
         self.slow_weights = sd.pop('slow_weights')
         self.opt.load_state_dict(sd)
