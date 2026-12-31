@@ -95,7 +95,7 @@ class EmbeddingNN(TabularModel):
 @delegates(Learner.__init__)
 def collab_learner(dls, n_factors=50, use_nn=False, emb_szs=None, layers=None, config=None, y_range=None, loss_func=None, **kwargs):
     "Create a Learner for collaborative filtering on `dls`."
-    emb_szs = get_emb_sz(dls, ifnone(emb_szs, {}))
+    if not isinstance(emb_szs, (list,tuple)): emb_szs = get_emb_sz(dls, ifnone(emb_szs, {}))
     if loss_func is None: loss_func = MSELossFlat()
     if config is None: config = tabular_config()
     if y_range is not None: config['y_range'] = y_range
