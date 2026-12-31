@@ -208,7 +208,7 @@ def accuracy_multi(inp, targ, thresh=0.5, sigmoid=True):
 # %% #ace29aed
 def _skm_multi(func, sigmoid, **kwargs):
     activation = ActivationType.Sigmoid if sigmoid else ActivationType.No
-    return skm_to_fastai(func, activation=activation, flatten=False, **kwargs)
+    return skm_to_fastai(func, is_class=False, activation=activation, flatten=False, **kwargs)
 
 def APScoreMulti(sigmoid=True, average='macro', pos_label=1, sample_weight=None):
     "Average Precision for multi-label classification problems"
