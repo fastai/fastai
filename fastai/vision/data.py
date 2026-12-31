@@ -110,33 +110,34 @@ def BBoxLblBlock(
 class ImageDataLoaders(DataLoaders):
     "Basic wrapper around several `DataLoader`s with factory methods for computer vision problems"
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_folder(cls, path, train='train', valid='valid', valid_pct=None, seed=None, vocab=None, item_tfms=None,
                     batch_tfms=None, img_cls=PILImage, **kwargs):
         "Create from imagenet style dataset in `path` with `train` and `valid` subfolders (or provide `valid_pct`)"
-        splitter = GrandparentSplitter(train_name=train, valid_name=valid) if valid_pct is None else RandomSplitter(valid_pct, seed=seed)
-        get_items = get_image_files if valid_pct else partial(get_image_files, folders=[train, valid])
-        dblock = DataBlock(blocks=(ImageBlock(img_cls), CategoryBlock(vocab=vocab)),
-                           get_items=get_items,
-                           splitter=splitter,
-                           get_y=parent_label,
-                           item_tfms=item_tfms,
-                           batch_tfms=batch_tfms)
-        return cls.from_dblock(dblock, path, path=path, **kwargs)
+        folders = [train, valid] if valid_pct is None else None
+        fnames = get_image_files(path, folders=folders)
+        if vocab is not None:
+            labels = set(vocab)
+            fnames = fnames.filter(lambda f: parent_label(f) in labels)
+        splitter = GrandparentSplitter(train, valid) if folders else RandomSplitter(valid_pct, seed=seed)
+        dblock = DataBlock(blocks=(ImageBlock(img_cls), CategoryBlock(vocab=vocab)), splitter=splitter,
+            get_y=parent_label, item_tfms=item_tfms, batch_tfms=batch_tfms)
+        return dblock.dataloaders(fnames, path=path, **kwargs)
 
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_path_func(cls, path, fnames, label_func, valid_pct=0.2, seed=None, item_tfms=None, batch_tfms=None, 
-                       img_cls=PILImage, **kwargs):
+                       img_cls=PILImage, y_block=CategoryBlock, **kwargs):
         "Create from list of `fnames` in `path`s with `label_func`"
-        dblock = DataBlock(blocks=(ImageBlock(img_cls), CategoryBlock),
+        dblock = DataBlock(blocks=(ImageBlock(img_cls), y_block),
                            splitter=RandomSplitter(valid_pct, seed=seed),
                            get_y=label_func,
                            item_tfms=item_tfms,
                            batch_tfms=batch_tfms)
-        return cls.from_dblock(dblock, fnames, path=path, **kwargs)
+        return dblock.dataloaders(fnames, path=path, **kwargs)
 
     @classmethod
+    @delegates(from_path_func)
     def from_name_func(cls,
         path:str|Path, # Set the default path to a directory that a `Learner` can use to save files like models
         fnames:list, # A list of `os.Pathlike`'s to individual image files
@@ -151,71 +152,56 @@ class ImageDataLoaders(DataLoaders):
         return cls.from_path_func(path, fnames, f, **kwargs)
 
     @classmethod
+    @delegates(from_path_func)
     def from_path_re(cls, path, fnames, pat, **kwargs):
         "Create from list of `fnames` in `path`s with re expression `pat`"
         return cls.from_path_func(path, fnames, RegexLabeller(pat), **kwargs)
 
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(from_name_func)
     def from_name_re(cls, path, fnames, pat, **kwargs):
         "Create from the name attrs of `fnames` in `path`s with re expression `pat`"
         return cls.from_name_func(path, fnames, RegexLabeller(pat), **kwargs)
 
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_df(cls, df, path='.', valid_pct=0.2, seed=None, fn_col=0, folder=None, suff='', label_col=1, label_delim=None,
                 y_block=None, valid_col=None, item_tfms=None, batch_tfms=None, img_cls=PILImage, **kwargs):
         "Create from `df` using `fn_col` and `label_col`"
-        pref = f'{Path(path) if folder is None else Path(path)/folder}{os.path.sep}'
-        if y_block is None:
-            is_multi = (is_listy(label_col) and len(label_col) > 1) or label_delim is not None
-            y_block = MultiCategoryBlock if is_multi else CategoryBlock
+        pref = Path(path) if folder is None else Path(path)/folder
+        get_y = ColReader(label_col, label_delim=label_delim)
+        if y_block is None: y_block = MultiCategoryBlock if len(get_y.cols)>1 or label_delim is not None else CategoryBlock
         splitter = RandomSplitter(valid_pct, seed=seed) if valid_col is None else ColSplitter(valid_col)
-        dblock = DataBlock(blocks=(ImageBlock(img_cls), y_block),
-                           get_x=ColReader(fn_col, pref=pref, suff=suff),
-                           get_y=ColReader(label_col, label_delim=label_delim),
-                           splitter=splitter,
-                           item_tfms=item_tfms,
-                           batch_tfms=batch_tfms)
-        return cls.from_dblock(dblock, df, path=path, **kwargs)
+        dblock = DataBlock(blocks=(ImageBlock(img_cls), y_block), splitter=splitter,
+            get_x=ColReader(fn_col, pref=pref, suff=suff), get_y=get_y, item_tfms=item_tfms, batch_tfms=batch_tfms)
+        return dblock.dataloaders(df, path=path, **kwargs)
 
     @classmethod
+    @delegates(from_df)
     def from_csv(cls, path, csv_fname='labels.csv', header='infer', delimiter=None, quoting=csv.QUOTE_MINIMAL, **kwargs):
         "Create from `path/csv_fname` using `fn_col` and `label_col`"
         df = pd.read_csv(Path(path)/csv_fname, header=header, delimiter=delimiter, quoting=quoting)
         return cls.from_df(df, path=path, **kwargs)
 
     @classmethod
-    @delegates(DataLoaders.from_dblock)
+    @delegates(FilteredBase.dataloaders)
     def from_lists(cls, path, fnames, labels, valid_pct=0.2, seed:int=None, y_block=None, item_tfms=None, batch_tfms=None,
                    img_cls=PILImage, **kwargs):
         "Create from list of `fnames` and `labels` in `path`"
         if y_block is None:
-            y_block = MultiCategoryBlock if is_listy(labels[0]) and len(labels[0]) > 1 else (
+            y_block = MultiCategoryBlock if is_listy(labels[0]) else (
                 RegressionBlock if isinstance(labels[0], float) else CategoryBlock)
         dblock = DataBlock.from_columns(blocks=(ImageBlock(img_cls), y_block),
                            splitter=RandomSplitter(valid_pct, seed=seed),
                            item_tfms=item_tfms,
                            batch_tfms=batch_tfms)
-        return cls.from_dblock(dblock, (fnames, labels), path=path, **kwargs)
-
-ImageDataLoaders.from_csv = delegates(to=ImageDataLoaders.from_df)(ImageDataLoaders.from_csv)
-ImageDataLoaders.from_name_func = delegates(to=ImageDataLoaders.from_path_func)(ImageDataLoaders.from_name_func)
-ImageDataLoaders.from_path_re = delegates(to=ImageDataLoaders.from_path_func)(ImageDataLoaders.from_path_re)
-ImageDataLoaders.from_name_re = delegates(to=ImageDataLoaders.from_name_func)(ImageDataLoaders.from_name_re)
+        return dblock.dataloaders((fnames, labels), path=path, **kwargs)
 
 # %% #f651786a
 class SegmentationDataLoaders(DataLoaders):
     "Basic wrapper around several `DataLoader`s with factory methods for segmentation problems"
     @classmethod
-    @delegates(DataLoaders.from_dblock)
-    def from_label_func(cls, path, fnames, label_func, valid_pct=0.2, seed=None, codes=None, item_tfms=None, batch_tfms=None, 
-                        img_cls=PILImage, **kwargs):
-        "Create from list of `fnames` in `path`s with `label_func`."
-        dblock = DataBlock(blocks=(ImageBlock(img_cls), MaskBlock(codes=codes)),
-                           splitter=RandomSplitter(valid_pct, seed=seed),
-                           get_y=label_func,
-                           item_tfms=item_tfms,
-                           batch_tfms=batch_tfms)
-        res = cls.from_dblock(dblock, fnames, path=path, **kwargs)
-        return res
+    @delegates(ImageDataLoaders.from_path_func, but='y_block')
+    def from_label_func(cls, path, fnames, label_func, *, codes=None, **kwargs):
+        "Load images from `fnames` and masks from `label_func`."
+        return ImageDataLoaders.from_path_func(path, fnames, label_func, y_block=MaskBlock(codes=codes), **kwargs)

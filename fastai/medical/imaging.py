@@ -6,8 +6,8 @@ Docs: https://docs.fast.ai/medical/medical.imaging.md"""
 
 # %% auto #0
 __all__ = ['dicom_windows', 'get_dicom_files', 'TensorDicom', 'PILDicom', 'array_freqhist_bins', 'TensorCTScan', 'PILCTScan',
-           'uniform_blur2d', 'gauss_blur2d', 'mask2bbox', 'crop_resize', 'DicomSegmentationDataLoaders', 'DcmDataset',
-           'DcmTag', 'DcmMultiValue', 'dcmread']
+           'uniform_blur2d', 'gauss_blur2d', 'mask2bbox', 'crop_resize', 'DcmDataset', 'DcmTag', 'DcmMultiValue',
+           'dcmread']
 
 # %% #55eeed0d
 from ..basics import *
@@ -26,7 +26,7 @@ try:
 except: pass
 
 # %% #a3349a17
-_all_ = ['DcmDataset', 'DcmTag', 'DcmMultiValue', 'dcmread', 'get_dicom_files', 'DicomSegmentationDataLoaders']
+_all_ = ['DcmDataset', 'DcmTag', 'DcmMultiValue', 'dcmread', 'get_dicom_files']
 
 # %% #3e8afc12
 def get_dicom_files(path, recurse=True, folders=None):
@@ -170,27 +170,16 @@ class PILCTScan(PILBase): _open_args,_tensor_cls,_show_args = {},TensorCTScan,Te
 # %% #b7ae0b37
 @patch
 @delegates(show_image)
-def show(self:DcmDataset, scale=True, cmap=plt.cm.bone, min_px=-1100, max_px=None, **kwargs):
-    "Display a normalized dicom image by default"
-    px = (self.windowed(*scale) if isinstance(scale,tuple)
-          else self.hist_scaled(min_px=min_px,max_px=max_px,brks=scale) if isinstance(scale,(ndarray,Tensor))
-          else self.hist_scaled(min_px=min_px,max_px=max_px) if scale
-          else self.scaled_px)
-    show_image(px, cmap=cmap, **kwargs)
-
-# %% #b18d4c1a
-@patch
 def show(self:DcmDataset, frames=1, scale=True, cmap=plt.cm.bone, min_px=-1100, max_px=None, **kwargs):
-    "Adds functionality to view dicom images where each file may have more than 1 frame"
-    px = (self.windowed(*scale) if isinstance(scale,tuple)
-          else self.hist_scaled(min_px=min_px,max_px=max_px,brks=scale) if isinstance(scale,(ndarray,Tensor))
-          else self.hist_scaled(min_px=min_px,max_px=max_px) if scale
-          else self.scaled_px)
+    "Display the first `frames` DICOM images, normalized by default."
+    if isinstance(scale, tuple): px = self.windowed(*scale)
+    elif isinstance(scale, (ndarray, Tensor)): px = self.hist_scaled(scale, min_px, max_px)
+    elif scale: px = self.hist_scaled(min_px=min_px, max_px=max_px)
+    else: px = self.scaled_px
+
     if px.ndim > 2:
-        gh=[]
-        p = px.shape; print(f'{p[0]} frames per file')
-        for i in range(frames): u = px[i]; gh.append(u)
-        show_images(gh, **kwargs)
+        print(f'{len(px)} frames per file')
+        show_images([px[i] for i in range(frames)], **kwargs)
     else: show_image(px, cmap=cmap, **kwargs)
 
 # %% #9ec9fc42
@@ -401,18 +390,3 @@ def _dcm2dict(fn, window=dicom_windows.brain, px_summ=True, **kwargs):
 def _from_dicoms(cls, fns, n_workers=0, **kwargs):
     return pd.DataFrame(parallel(_dcm2dict, fns, n_workers=n_workers, **kwargs))
 pd.DataFrame.from_dicoms = classmethod(_from_dicoms)
-
-# %% #6428e580
-class DicomSegmentationDataLoaders(DataLoaders):
-    "Basic wrapper around DICOM `DataLoaders` with factory methods for segmentation problems"
-    @classmethod
-    @delegates(DataLoaders.from_dblock)
-    def from_label_func(cls, path, fnames, label_func, valid_pct=0.2, seed=None, codes=None, item_tfms=None, batch_tfms=None, **kwargs):
-        "Create from list of `fnames` in `path`s with `label_func`."
-        dblock = DataBlock(blocks=(ImageBlock(cls=PILDicom), MaskBlock(codes=codes)),
-                           splitter=RandomSplitter(valid_pct, seed=seed),
-                           get_y=label_func,
-                           item_tfms=item_tfms,
-                           batch_tfms=batch_tfms)
-        res = cls.from_dblock(dblock, fnames, path=path, **kwargs)
-        return res

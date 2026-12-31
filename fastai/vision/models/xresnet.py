@@ -29,35 +29,27 @@ class XResNet(nn.Sequential):
     @delegates(ResBlock)
     def __init__(self, block, expansion, layers, p=0.0, c_in=3, n_out=1000, stem_szs=(32,32,64),
                  widen=1.0, sa=False, act_cls=defaults.activation, ndim=2, ks=3, stride=2, **kwargs):
-        store_attr('block,expansion,act_cls,ndim,ks')
-        if ks % 2 == 0: raise Exception('kernel size has to be odd!')
-        stem_szs = [c_in, *stem_szs]
-        stem = [ConvLayer(stem_szs[i], stem_szs[i+1], ks=ks, stride=stride if i==0 else 1, 
-                          act_cls=act_cls, ndim=ndim)
-                for i in range(3)]
+        if ks%2==0: raise ValueError('kernel size has to be odd!')
+        modules,ni = [],c_in
+        for i,nf in enumerate(stem_szs):
+            modules.append(ConvLayer(ni, nf, ks=ks, stride=1 if i else stride, act_cls=act_cls, ndim=ndim))
+            ni = nf
+        modules.append(MaxPool(ks=ks, stride=stride, padding=ks//2, ndim=ndim))
 
-        block_szs = [int(o*widen) for o in [64,128,256,512] +[256]*(len(layers)-4)]
-        block_szs = [64//expansion] + block_szs
-        blocks    = self._make_blocks(layers, block_szs, sa, stride, **kwargs)
+        if ni%expansion: raise ValueError('Stem channels must be divisible by expansion')
+        ni //= expansion
+        make_block = partial(block, expansion, act_cls=act_cls, ndim=ndim, ks=ks, **kwargs)
+        for i,n in enumerate(layers):
+            nf = int((64*2**i if i<4 else 256)*widen)
+            stage = []
+            for j in range(n):
+                attend = sa and i==len(layers)-4 and j==n-1
+                stage.append(make_block(ni, nf, stride=stride if i and j==0 else 1, sa=attend))
+                ni = nf
+            modules.append(nn.Sequential(*stage))
 
-        super().__init__(
-            *stem, MaxPool(ks=ks, stride=stride, padding=ks//2, ndim=ndim),
-            *blocks,
-            AdaptiveAvgPool(sz=1, ndim=ndim), Flatten(), nn.Dropout(p),
-            nn.Linear(block_szs[-1]*expansion, n_out),
-        )
+        super().__init__(*modules, AdaptiveAvgPool(ndim=ndim), Flatten(), nn.Dropout(p), nn.Linear(ni*expansion, n_out))
         init_cnn(self)
-
-    def _make_blocks(self, layers, block_szs, sa, stride, **kwargs):
-        return [self._make_layer(ni=block_szs[i], nf=block_szs[i+1], blocks=l,
-                                 stride=1 if i==0 else stride, sa=sa and i==len(layers)-4, **kwargs)
-                for i,l in enumerate(layers)]
-
-    def _make_layer(self, ni, nf, blocks, stride, sa, **kwargs):
-        return nn.Sequential(
-            *[self.block(self.expansion, ni if i==0 else nf, nf, stride=stride if i==0 else 1,
-                      sa=sa and i==(blocks-1), act_cls=self.act_cls, ndim=self.ndim, ks=self.ks, **kwargs)
-              for i in range(blocks)])
 
 # %% #636c1664
 def _xresnet(pretrained, expansion, layers, **kwargs):
@@ -89,24 +81,27 @@ g2 = [3,4,23,3]
 g3 = [3,8,36,3]
 
 # %% #f77ee740
-def xse_resnet18(n_out=1000, pretrained=False, **kwargs):   return XResNet(SEBlock,  1, g0, n_out=n_out, **se_kwargs1, **kwargs)
-def xse_resnext18(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, g0, n_out=n_out, **se_kwargs2, **kwargs)
-def xresnext18(n_out=1000, pretrained=False, **kwargs):     return XResNet(SEResNeXtBlock, 1, g0, n_out=n_out, **se_kwargs3, **kwargs)
-def xse_resnet34(n_out=1000, pretrained=False, **kwargs):   return XResNet(SEBlock,  1, g1, n_out=n_out, **se_kwargs1, **kwargs)
-def xse_resnext34(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, g1, n_out=n_out, **se_kwargs2, **kwargs)
-def xresnext34(n_out=1000, pretrained=False, **kwargs):     return XResNet(SEResNeXtBlock, 1, g1, n_out=n_out, **se_kwargs3, **kwargs)
-def xse_resnet50(n_out=1000, pretrained=False, **kwargs):   return XResNet(SEBlock,  4, g1, n_out=n_out, **se_kwargs1, **kwargs)
-def xse_resnext50(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 4, g1, n_out=n_out, **se_kwargs2, **kwargs)
-def xresnext50(n_out=1000, pretrained=False, **kwargs):     return XResNet(SEResNeXtBlock, 4, g1, n_out=n_out, **se_kwargs3, **kwargs)
-def xse_resnet101(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEBlock,  4, g2, n_out=n_out, **se_kwargs1, **kwargs)
-def xse_resnext101(n_out=1000, pretrained=False, **kwargs): return XResNet(SEResNeXtBlock, 4, g2, n_out=n_out, **se_kwargs2, **kwargs)
-def xresnext101(n_out=1000, pretrained=False, **kwargs):    return XResNet(SEResNeXtBlock, 4, g2, n_out=n_out, **se_kwargs3, **kwargs)
-def xse_resnet152(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEBlock,  4, g3, n_out=n_out, **se_kwargs1, **kwargs)
-def xsenet154(n_out=1000, pretrained=False, **kwargs):
-    return XResNet(SEBlock, g3, groups=64, reduction=16, p=0.2, n_out=n_out)
-def xse_resnext18_deep  (n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, g0+[1,1], n_out=n_out, **se_kwargs2, **kwargs)
-def xse_resnext34_deep  (n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, g1+[1,1], n_out=n_out, **se_kwargs2, **kwargs)
-def xse_resnext50_deep  (n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 4, g1+[1,1], n_out=n_out, **se_kwargs2, **kwargs)
-def xse_resnext18_deeper(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, [2,2,1,1,1,1,1,1], n_out=n_out, **se_kwargs2, **kwargs)
-def xse_resnext34_deeper(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 1, [3,4,4,2,2,1,1,1], n_out=n_out, **se_kwargs2, **kwargs)
-def xse_resnext50_deeper(n_out=1000, pretrained=False, **kwargs):  return XResNet(SEResNeXtBlock, 4, [3,4,4,2,2,1,1,1], n_out=n_out, **se_kwargs2, **kwargs)
+def _xse(pretrained, block, expansion, layers, n_out, **kwargs):
+    if pretrained: raise ValueError("Pretrained weights are not available for this model")
+    return XResNet(block, expansion, layers, n_out=n_out, **kwargs)
+
+def xse_resnet18(n_out=1000, pretrained=False, **kwargs):   return _xse(pretrained, SEBlock,  1, g0, n_out, **se_kwargs1, **kwargs)
+def xse_resnext18(n_out=1000, pretrained=False, **kwargs):  return _xse(pretrained, SEResNeXtBlock, 1, g0, n_out, **se_kwargs2, **kwargs)
+def xresnext18(n_out=1000, pretrained=False, **kwargs):     return _xse(pretrained, SEResNeXtBlock, 1, g0, n_out, **se_kwargs3, **kwargs)
+def xse_resnet34(n_out=1000, pretrained=False, **kwargs):   return _xse(pretrained, SEBlock,  1, g1, n_out, **se_kwargs1, **kwargs)
+def xse_resnext34(n_out=1000, pretrained=False, **kwargs):  return _xse(pretrained, SEResNeXtBlock, 1, g1, n_out, **se_kwargs2, **kwargs)
+def xresnext34(n_out=1000, pretrained=False, **kwargs):     return _xse(pretrained, SEResNeXtBlock, 1, g1, n_out, **se_kwargs3, **kwargs)
+def xse_resnet50(n_out=1000, pretrained=False, **kwargs):   return _xse(pretrained, SEBlock,  4, g1, n_out, **se_kwargs1, **kwargs)
+def xse_resnext50(n_out=1000, pretrained=False, **kwargs):  return _xse(pretrained, SEResNeXtBlock, 4, g1, n_out, **se_kwargs2, **kwargs)
+def xresnext50(n_out=1000, pretrained=False, **kwargs):     return _xse(pretrained, SEResNeXtBlock, 4, g1, n_out, **se_kwargs3, **kwargs)
+def xse_resnet101(n_out=1000, pretrained=False, **kwargs):  return _xse(pretrained, SEBlock,  4, g2, n_out, **se_kwargs1, **kwargs)
+def xse_resnext101(n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 4, g2, n_out, **se_kwargs2, **kwargs)
+def xresnext101(n_out=1000, pretrained=False, **kwargs):    return _xse(pretrained, SEResNeXtBlock, 4, g2, n_out, **se_kwargs3, **kwargs)
+def xse_resnet152(n_out=1000, pretrained=False, **kwargs):  return _xse(pretrained, SEBlock,  4, g3, n_out, **se_kwargs1, **kwargs)
+def xsenet154(n_out=1000, pretrained=False, **kwargs):      return _xse(pretrained, SEBlock,  4, g3, n_out, groups=64, reduction=16, p=0.2, **kwargs)
+def xse_resnext18_deep  (n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 1, g0+[1,1], n_out, **se_kwargs2, **kwargs)
+def xse_resnext34_deep  (n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 1, g1+[1,1], n_out, **se_kwargs2, **kwargs)
+def xse_resnext50_deep  (n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 4, g1+[1,1], n_out, **se_kwargs2, **kwargs)
+def xse_resnext18_deeper(n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 1, [2,2,1,1,1,1,1,1], n_out, **se_kwargs2, **kwargs)
+def xse_resnext34_deeper(n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 1, [3,4,4,2,2,1,1,1], n_out, **se_kwargs2, **kwargs)
+def xse_resnext50_deeper(n_out=1000, pretrained=False, **kwargs): return _xse(pretrained, SEResNeXtBlock, 4, [3,4,4,2,2,1,1,1], n_out, **se_kwargs2, **kwargs)

@@ -248,24 +248,14 @@ def encodes(self, o:PILBase): return o._tensor_cls(image2tensor(o))
 @ToTensor
 def encodes(self, o:PILMask): return o._tensor_cls(image2tensor(o)[0])
 
-# %% #e21b461c
-def _scale_pnts(y, sz, do_scale=True, y_first=False):
-    if y_first: y = y.flip(1)
-    res = y * 2/tensor(sz).float() - 1 if do_scale else y
-    return TensorPoint(res, img_size=sz)
-
-def _unscale_pnts(y, sz): return TensorPoint((y+1) * tensor(sz).float()/2, img_size=sz)
-
 # %% #41e49f29
 class PointScaler(Transform):
     "Scale a tensor representing points"
-    order = 1
+    order,sz = 1,None
     def __init__(self, do_scale=True, y_first=False): self.do_scale,self.y_first = do_scale,y_first
     def _grab_sz(self, x):
         self.sz = [x.shape[-1], x.shape[-2]] if isinstance(x, Tensor) else x.size
         return x
-
-    def _get_sz(self, x): return getattr(x, 'img_size') if self.sz is None else self.sz
 
     def setups(self, dl):
         res = first(dl.do_item(None), risinstance(TensorPoint))
@@ -274,8 +264,16 @@ class PointScaler(Transform):
     def encodes(self, x:PILBase|TensorImageBase): return self._grab_sz(x)
     def decodes(self, x:PILBase|TensorImageBase): return self._grab_sz(x)
 
-    def encodes(self, x:TensorPoint): return _scale_pnts(x, self._get_sz(x), self.do_scale, self.y_first)
-    def decodes(self, x:TensorPoint): return _unscale_pnts(x.view(-1, 2), self._get_sz(x))
+    def encodes(self, x:TensorPoint):
+        sz = self.sz or x.img_size
+        pts = x.reshape(-1,2)
+        if self.y_first: pts = pts.flip(1)
+        if self.do_scale: pts = pts * 2 / x.new_tensor(sz) - 1
+        return type(x).create(pts, img_size=sz)
+
+    def decodes(self, x:TensorPoint):
+        sz = self.sz or x.img_size
+        return type(x).create((x.reshape(-1,2)+1) * x.new_tensor(sz) / 2, img_size=sz)
 
 # %% #50e5be45
 class BBoxLabeler(Transform):
@@ -297,14 +295,3 @@ class BBoxLabeler(Transform):
 #LabeledBBox can be sent in a tl with MultiCategorize (depending on the order of the tls) but it is already decoded.
 @MultiCategorize
 def decodes(self, x:LabeledBBox): return x
-
-# %% #dc2bca04
-@PointScaler
-def encodes(self, x:TensorBBox):
-    pnts = self.encodes(cast(x.view(-1,2), TensorPoint))
-    return cast(pnts.view(-1, 4), TensorBBox)
-
-@PointScaler
-def decodes(self, x:TensorBBox):
-    pnts = self.decodes(cast(x.view(-1,2), TensorPoint))
-    return cast(pnts.view(-1, 4), TensorBBox)

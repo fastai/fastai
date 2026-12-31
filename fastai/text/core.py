@@ -8,14 +8,14 @@ Docs: https://docs.fast.ai/text/text.core.md"""
 __all__ = ['UNK', 'PAD', 'BOS', 'EOS', 'FLD', 'TK_REP', 'TK_WREP', 'TK_UP', 'TK_MAJ', 'WordTokenizer', 'fn_counter_pkl',
            'fn_lengths_pkl', 'eu_langs', 'SubwordTokenizer', 'spec_add_spaces', 'rm_useless_spaces', 'replace_rep',
            'replace_wrep', 'fix_html', 'replace_all_caps', 'replace_maj', 'lowercase', 'replace_space', 'BaseTokenizer',
-           'SpacyTokenizer', 'TokenizeWithRules', 'tokenize1', 'parallel_tokenize', 'tokenize_folder', 'tokenize_files',
+           'SpacyTokenizer', 'TokenizeWithRules', 'tokenize1', 'parallel_tokenize', 'tokenize_files', 'tokenize_folder',
            'tokenize_texts', 'tokenize_df', 'tokenize_csv', 'load_tokenized_csv', 'Tokenizer', 'SentencePieceTokenizer']
 
 # %% #632f4956
 from ..torch_basics import *
 from ..data.all import *
 from multiprocessing import get_context
-from concurrent.futures import as_completed
+from concurrent.futures import ProcessPoolExecutor, as_completed
 
 # %% #82f8f4b3
 import html
@@ -184,21 +184,20 @@ fn_counter_pkl = 'counter.pkl'
 fn_lengths_pkl = 'lengths.pkl'
 
 # %% #5406c366
-def _tokenize_files(func, files, path, output_dir=None, output_names=None, n_workers=defaults.cpus, rules=None, tok=None,
+def tokenize_files(files, path, output_dir, output_names=None, *, n_workers=defaults.cpus, rules=None, tok=None,
                    encoding='utf8', skip_if_exists=False):
     "Tokenize text `files` in parallel using `n_workers`"
-    if tok is None: tok = WordTokenizer()
-    output_dir = Path(ifnone(output_dir, path.parent/f'{path.name}_tok'))
+    output_dir = Path(output_dir)
     if skip_if_exists and (output_dir/fn_counter_pkl).exists(): return output_dir
     output_dir.mkdir(exist_ok=True)
-    if output_names is None: output_names = L(output_dir/f.relative_to(path) for f in files)
     rules = partial(Path.read_text, encoding=encoding) + L(ifnone(rules, defaults.text_proc_rules.copy()))
 
     lengths,counter = {},Counter()
     for i,tok in parallel_tokenize(files, tok, rules, n_workers=n_workers):
-        out = func(i,output_dir)
+        rel = files[i].relative_to(path)
+        out = output_dir/(rel if output_names is None else output_names[i])
         out.mk_write(' '.join(tok), encoding=encoding)
-        lengths[str(files[i].relative_to(path))] = len(tok)
+        lengths[str(rel)] = len(tok)
         counter.update(tok)
 
     save_pickle(output_dir/fn_lengths_pkl, lengths)
@@ -206,25 +205,17 @@ def _tokenize_files(func, files, path, output_dir=None, output_names=None, n_wor
     return output_dir
 
 # %% #6b5f0975
-@delegates(_tokenize_files)
+@delegates(tokenize_files, but=['output_names'])
 def tokenize_folder(path, extensions=None, folders=None, output_dir=None, skip_if_exists=True, **kwargs):
     "Tokenize text files in `path` in parallel using `n_workers`"
     path,extensions = Path(path),ifnone(extensions, ['.txt'])
     files = get_files(path, extensions=extensions, recurse=True, folders=folders)
-    def _f(i,output_dir): return output_dir/files[i].relative_to(path)
-    return _tokenize_files(_f, files, path, skip_if_exists=skip_if_exists, **kwargs)
-
-# %% #429353d7
-@delegates(_tokenize_files)
-def tokenize_files(files, path, output_dir, output_names=None, **kwargs):
-    "Tokenize text `files` in parallel using `n_workers`"
-    if output_names is None: output_names = L(output_dir/f.relative_to(path) for f in files)
-    def _f(i,output_dir): return output_dir/output_names[i]
-    return _tokenize_files(_f, files, path, output_dir=output_dir, **kwargs)
+    if output_dir is None: output_dir = path.parent/f'{path.name}_tok'
+    return tokenize_files(files, path, output_dir, skip_if_exists=skip_if_exists, **kwargs)
 
 # %% #6e2d7f7a
-def _join_texts(df, mark_fields=False):
-    "Join texts in row `idx` of `df`, marking each field with `FLD` if `mark_fields=True`"
+def _join_texts(df, mark_fields):
+    "Join each row of text fields, optionally prefixing each field with `FLD` and its number."
     text_col = (f'{FLD} {1} ' if mark_fields else '' ) + df.iloc[:,0].astype(str)
     for i in range(1,len(df.columns)):
         text_col += (f' {FLD} {i+1} ' if mark_fields else ' ') + df.iloc[:,i].astype(str)
@@ -234,9 +225,7 @@ def _join_texts(df, mark_fields=False):
 def tokenize_texts(texts, n_workers=defaults.cpus, rules=None, tok=None):
     "Tokenize `texts` in parallel using `n_workers`"
     rules = L(ifnone(rules, defaults.text_proc_rules.copy()))
-    outputs = L(parallel_tokenize(texts, tok=tok, rules=rules, n_workers=n_workers)
-               ).sorted().itemgot(1)
-    return outputs
+    return L(parallel_tokenize(texts, tok=tok, rules=rules, n_workers=n_workers)).sorted().itemgot(1)
 
 # %% #0be3f7d9
 def tokenize_df(df, text_cols, n_workers=defaults.cpus, rules=None, mark_fields=None,
@@ -245,10 +234,8 @@ def tokenize_df(df, text_cols, n_workers=defaults.cpus, rules=None, mark_fields=
     text_cols = [df.columns[c] if isinstance(c, int) else c for c in L(text_cols)]
     #mark_fields defaults to False if there is one column of texts, True if there are multiple
     if mark_fields is None: mark_fields = len(text_cols)>1
-    rules = L(ifnone(rules, defaults.text_proc_rules.copy()))
     texts = _join_texts(df[text_cols], mark_fields=mark_fields)
-    outputs = L(parallel_tokenize(texts, tok, rules, n_workers=n_workers)
-               ).sorted().itemgot(1)
+    outputs = tokenize_texts(texts, n_workers=n_workers, rules=rules, tok=tok)
 
     other_cols = df.columns[~df.columns.isin(text_cols)]
     res = df[other_cols].copy()
@@ -287,35 +274,31 @@ class Tokenizer(Transform):
     "Provides a consistent `Transform` interface to tokenizers operating on `DataFrame`s and folders"
     input_types = (str, list, L, tuple, Path)
     def __init__(self, tok, rules=None, counter=None, lengths=None, mode=None, sep=' '):
-        if isinstance(tok,type): tok=tok()
+        tok = instantiate(ifnone(tok, WordTokenizer))
         store_attr('tok,counter,lengths,mode,sep')
         self.rules = defaults.text_proc_rules if rules is None else rules
 
     @classmethod
-    @delegates(tokenize_df, keep=True)
+    @delegated(tokenize_df, keep=True)
     def from_df(cls, text_cols, tok=None, rules=None, sep=' ', **kwargs):
-        if tok is None: tok = WordTokenizer()
-        res = cls(tok, rules=rules, mode='df')
-        res.kwargs,res.train_setup = merge({'tok': tok}, kwargs),False
-        res.text_cols,res.sep = text_cols,sep
-        default_val = inspect.signature(tokenize_df).parameters['tok_text_col'].default
-        res.tok_text_col = kwargs.get('tok_text_col', default_val)
+        res = cls(tok, rules=rules, mode='df', sep=sep)
+        res.kwargs,res.train_setup = kwargs,False
+        res.text_cols,res.tok_text_col = text_cols,kwargs['tok_text_col']
         return res
 
     @classmethod
     @delegates(tokenize_folder, keep=True)
     def from_folder(cls, path, tok=None, rules=None, **kwargs):
-        path = Path(path)
-        if tok is None: tok = WordTokenizer()
-        output_dir = tokenize_folder(path, tok=tok, rules=rules, **kwargs)
-        res = cls(tok, counter=load_pickle(output_dir/fn_counter_pkl),
-                  lengths=load_pickle(output_dir/fn_lengths_pkl), rules=rules, mode='folder')
-        res.path,res.output_dir = path,output_dir
+        res = cls(tok, rules=rules, mode='folder')
+        res.path = Path(path)
+        res.output_dir = tokenize_folder(res.path, tok=res.tok, rules=res.rules, **kwargs)
+        res.counter = load_pickle(res.output_dir/fn_counter_pkl)
+        res.lengths = load_pickle(res.output_dir/fn_lengths_pkl)
         return res
 
     def setups(self, dsets):
         if not self.mode == 'df' or not isinstance(dsets.items, pd.DataFrame): return
-        dsets.items,count = tokenize_df(dsets.items, self.text_cols, rules=self.rules, **self.kwargs)
+        dsets.items,count = tokenize_df(dsets.items, self.text_cols, tok=self.tok, rules=self.rules, **self.kwargs)
         if self.counter is None: self.counter = count
         if self.lengths is None: self.lengths = dsets.items[f'{self.tok_text_col}_length'].values
         return dsets

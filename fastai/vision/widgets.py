@@ -96,13 +96,12 @@ class ImagesCleaner:
 # %% #74875187
 def _get_iw_info(
     learn,
-    ds_idx:int=0 # Index in `learn.dls`
-) -> list:
-    "For every image in `dls` `zip` it's `Path`, target and loss"
-    dl = learn.dls[ds_idx].new(shuffle=False, drop_last=False)
-    probs,targs,preds,losses = learn.get_preds(dl=dl, with_input=False, with_loss=True, with_decoded=True)
-    targs = [dl.vocab[t] for t in targs]
-    return L([dl.dataset.items,targs,losses]).zip()
+    ds_idx:int # Index in `learn.dls`
+) -> L:
+    "Pair image paths and targets with their losses in dataset order."
+    dl = learn.dls[ds_idx]
+    _,targs,losses = learn.get_preds(ds_idx=ds_idx, with_loss=True)
+    return L(zip(dl.dataset.items, (dl.vocab[t] for t in targs), losses))
 
 # %% #6b5bd73a
 @delegates(ImagesCleaner)

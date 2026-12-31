@@ -20,7 +20,7 @@ def _get_sz_change_idxs(sizes):
 
 # %% #e499d022
 class UnetBlock(Module):
-    "A quasi-UNet block, using `PixelShuffle_ICNR upsampling`."
+    "Upsample with `PixelShuffle_ICNR` and combine the result with a skip connection. `nf` is the output channel count."
     @delegates(ConvLayer.__init__)
     def __init__(self, up_in_c, x_in_c, hook, final_div=True, blur=False, act_cls=defaults.activation,
                  self_attention=False, init=nn.init.kaiming_normal_, norm_type=None, **kwargs):
@@ -28,7 +28,7 @@ class UnetBlock(Module):
         self.shuf = PixelShuffle_ICNR(up_in_c, up_in_c//2, blur=blur, act_cls=act_cls, norm_type=norm_type)
         self.bn = BatchNorm(x_in_c)
         ni = up_in_c//2 + x_in_c
-        nf = ni if final_div else ni//2
+        self.nf = nf = ni if final_div else ni//2
         self.conv1 = ConvLayer(ni, nf, act_cls=act_cls, norm_type=norm_type, **kwargs)
         self.conv2 = ConvLayer(nf, nf, act_cls=act_cls, norm_type=norm_type,
                                xtra=SelfAttention(nf) if self_attention else None, **kwargs)
@@ -45,13 +45,12 @@ class UnetBlock(Module):
         return self.conv2(self.conv1(cat_x))
 
 # %% #e32fdcfe
-class ResizeToOrig(Module):
-    "Merge a shortcut with the result of the module by adding them or concatenating them if `dense=True`."
+class ResizeToOrig(WithOrig):
+    "Resize a feature map to the original input’s spatial dimensions."
     def __init__(self, mode='nearest'): self.mode = mode
-    def forward(self, x):
-        if x.orig.shape[-2:] != x.shape[-2:]:
-            x = F.interpolate(x, x.orig.shape[-2:], mode=self.mode)
-        return x
+    def forward(self, x, orig):
+        size = orig.shape[-2:]
+        return x if x.shape[-2:] == size else F.interpolate(x, size, mode=self.mode)
 
 # %% #b561880c
 class DynamicUnet(SequentialEx):
@@ -59,38 +58,33 @@ class DynamicUnet(SequentialEx):
     def __init__(self, encoder, n_out, img_size, blur=False, blur_final=True, self_attention=False,
                  y_range=None, last_cross=True, bottle=False, act_cls=defaults.activation,
                  init=nn.init.kaiming_normal_, norm_type=None, **kwargs):
-        imsize = img_size
-        sizes = model_sizes(encoder, size=imsize)
+        sizes = model_sizes(encoder, size=img_size)
         sz_chg_idxs = list(reversed(_get_sz_change_idxs(sizes)))
         self.sfs = hook_outputs([encoder[i] for i in sz_chg_idxs], detach=False)
-        x = dummy_eval(encoder, imsize).detach()
 
         ni = sizes[-1][1]
         middle_conv = nn.Sequential(ConvLayer(ni, ni*2, act_cls=act_cls, norm_type=norm_type, **kwargs),
                                     ConvLayer(ni*2, ni, act_cls=act_cls, norm_type=norm_type, **kwargs)).eval()
-        x = middle_conv(x)
         layers = [encoder, BatchNorm(ni), nn.ReLU(), middle_conv]
 
         for i,idx in enumerate(sz_chg_idxs):
             not_final = i!=len(sz_chg_idxs)-1
-            up_in_c, x_in_c = int(x.shape[1]), int(sizes[idx][1])
             do_blur = blur and (not_final or blur_final)
             sa = self_attention and (i==len(sz_chg_idxs)-3)
-            unet_block = UnetBlock(up_in_c, x_in_c, self.sfs[i], final_div=not_final, blur=do_blur, self_attention=sa,
+            unet_block = UnetBlock(ni, sizes[idx][1], self.sfs[i], final_div=not_final, blur=do_blur, self_attention=sa,
                                    act_cls=act_cls, init=init, norm_type=norm_type, **kwargs).eval()
             layers.append(unet_block)
-            x = unet_block(x)
+            ni = unet_block.nf
 
-        ni = x.shape[1]
-        if imsize != sizes[0][-2:]: layers.append(PixelShuffle_ICNR(ni, act_cls=act_cls, norm_type=norm_type))
+        if img_size != sizes[0][-2:]: layers.append(PixelShuffle_ICNR(ni, act_cls=act_cls, norm_type=norm_type))
         layers.append(ResizeToOrig())
         if last_cross:
             layers.append(MergeLayer(dense=True))
-            ni += in_channels(encoder)
-            layers.append(ResBlock(1, ni, ni//2 if bottle else ni, act_cls=act_cls, norm_type=norm_type, **kwargs))
+            merged = ni + in_channels(encoder)
+            ni = merged//2 if bottle else merged
+            layers.append(ResBlock(1, merged, ni, act_cls=act_cls, norm_type=norm_type, **kwargs))
         layers += [ConvLayer(ni, n_out, ks=1, act_cls=None, norm_type=norm_type, **kwargs)]
         apply_init(nn.Sequential(layers[3], layers[-2]), init)
-        #apply_init(nn.Sequential(layers[2]), init)
         if y_range is not None: layers.append(SigmoidRange(*y_range))
         layers.append(ToTensorBase())
         super().__init__(*layers)

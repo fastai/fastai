@@ -120,7 +120,7 @@ class URLs():
         c_key:str='archive' # Key in `Config` where to save URL
     ) -> Path:
         "Local path where to download based on `c_key`"
-        fname = url.split('/')[-1]
+        fname = urlname(url)
         local_path = URLs.LOCAL_PATH/('models' if c_key=='model' else 'data')/fname
         if local_path.exists(): return local_path
         return fastai_path(c_key)/fname
@@ -135,12 +135,7 @@ def untar_data(
     base:str=None # Directory containing config file and base of relative paths
 ) -> Path: # Path to extracted file(s)
     "Download `url` using `FastDownload.get`"
-    cfg = None
-    if base is None:
-        cfg = fastai_cfg()
-        # A base must be provided as FastDownload initializes a Path with it even
-        # though the config provided is ultimately used instead.
-        base = '~/.fastai'
+    cfg = fastai_cfg() if base is None else None
     d = FastDownload(cfg, module=fastai.data, archive=archive, data=data, base=base)
     return d.get(url, force=force_download, extract_key=c_key)
 
@@ -158,10 +153,10 @@ def prefetch_data(
     cells, # Notebook cells about to be tested
 ):
     "Download the archive of every dataset `cells` refer to, so parallel tests find it in place"
-    fd = FastDownload(fastai_cfg(), module=fastai.data, base='~/.fastai')
+    fd = FastDownload(fastai_cfg(), module=fastai.data)
     for n in nb_urls(cells):
         url = getattr(URLs, n, None)
         if not isinstance(url, str) or not url.endswith(('.tgz', '.zip')): continue
-        if not urldest(url, fd.arch_path()).exists(): print(f'Downloading {n}')
+        if not fd.arch_path(url).exists(): print(f'Downloading {n}')
         fd.download(url)
 

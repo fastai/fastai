@@ -11,9 +11,10 @@ __all__ = ['WandbCallback', 'log_dataset', 'log_model', 'wandb_process']
 from ..basics import *
 from .progress import *
 from ..text.data import TensorText
-from ..tabular.all import TabularDataLoaders, Tabular
+from ..tabular.all import Tabular
 from .hook import total_params
 from .tracker import SaveModelCallback
+from contextlib import suppress
 
 # %% #a216c4e8
 import wandb
@@ -40,71 +41,52 @@ class WandbCallback(Callback):
         store_attr()
     
     def after_create(self):
-        # log model
-        if self.log_model:
-            if not hasattr(self, 'save_model'):
-                # does not have the SaveModelCallback
-                self.learn.add_cb(SaveModelCallback(fname=ifnone(self.model_name, 'model')))
-            else:
-                # override SaveModelCallback
-                if self.model_name is not None: self.save_model.fname = self.model_name
-            
+        if not self.log_model: return
+        if not hasattr(self, 'save_model'): self.learn.add_cb(SaveModelCallback(fname=ifnone(self.model_name, 'model')))
+        elif self.model_name is not None: self.save_model.fname = self.model_name
+
+    def _metrics(self):
+        return {n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ('train_loss', 'epoch', 'time')}
 
 # %% #6a5da6cb
 @patch
 def before_fit(self:WandbCallback):
-    "Call watch method to log model topology, gradients & weights"
-    # Check if wandb.init has been called
-    if wandb.run is None: raise ValueError('You must call wandb.init() before WandbCallback()')
-    # W&B log step
-    self._wandb_step = wandb.run.step - 1  # -1 except if the run has previously logged data (incremented at each batch)
-    self._wandb_epoch = 0 if not(wandb.run.step) else math.ceil(wandb.run.summary['epoch']) # continue to next epoch
-    
-    self.run = not hasattr(self.learn, 'lr_finder') and not hasattr(self, "gather_preds") and rank_distrib()==0
+    "Log the config, optionally watch gradients and weights, and prepare prediction samples."
+    run = wandb.run
+    if run is None: raise ValueError('You must call wandb.init() before WandbCallback()')
+    self.run = not hasattr(self.learn, 'lr_finder') and not hasattr(self, 'gather_preds') and rank_distrib()==0
     if not self.run: return
+    self._wandb_step = run.step - 1  # after_batch increments before logging
+    self._wandb_epoch = math.ceil(run.summary['epoch']) if run.step else 0
 
-    # Log config parameters
-    log_config = self.learn.gather_args()
-    _format_config(log_config)
-    try: wandb.config.update(log_config, allow_val_change=True)
+    config = _format_config(self.learn.gather_args())
+    try: wandb.config.update(config, allow_val_change=True)
     except Exception as e: print(f'WandbCallback could not log config parameters -> {e}')
 
-    if not WandbCallback._wandb_watch_called:
+    if self.log is not None and not WandbCallback._wandb_watch_called:
+        wandb.watch(self.learn.model, log=self.log)
         WandbCallback._wandb_watch_called = True
-        # Logs model topology and optionally gradients and weights
-        if self.log is not None: wandb.watch(self.learn.model, log=self.log)
 
-    # log dataset
     assert isinstance(self.log_dataset, (str, Path, bool)), 'log_dataset must be a path or a boolean'
-    if self.log_dataset is True:
-        if Path(self.dls.path) == Path('.'):
-            print('WandbCallback could not retrieve the dataset path, please provide it explicitly to "log_dataset"')
-            self.log_dataset = False
-        else: self.log_dataset = self.dls.path
     if self.log_dataset:
-        self.log_dataset = Path(self.log_dataset)
-        assert self.log_dataset.is_dir(), f'log_dataset must be a valid directory: {self.log_dataset}'
-        metadata = {'path relative to learner': os.path.relpath(self.log_dataset, self.learn.path)}
-        log_dataset(path=self.log_dataset, name=self.dataset_name, metadata=metadata)
+        path = self.dls.path if self.log_dataset is True else self.log_dataset
+        if self.log_dataset is True and Path(path) == Path('.'):
+            print('WandbCallback could not retrieve the dataset path, please provide it explicitly to "log_dataset"')
+        else:
+            metadata = {'path relative to learner': os.path.relpath(path, self.learn.path)}
+            log_dataset(path, name=self.dataset_name, metadata=metadata)
 
-    if self.log_preds:
-        try:
-            if not self.valid_dl:
-                #Initializes the batch watched
-                wandbRandom = random.Random(self.seed)  # For repeatability
-                self.n_preds = min(self.n_preds, len(self.dls.valid_ds))
-                idxs = wandbRandom.sample(range(len(self.dls.valid_ds)), self.n_preds)
-                if isinstance(self.dls,  TabularDataLoaders):
-                    test_items = getattr(self.dls.valid_ds.items, 'iloc', self.dls.valid_ds.items)[idxs]
-                    self.valid_dl = self.dls.test_dl(test_items, with_labels=True, process=False)
-                else:
-                    test_items = [getattr(self.dls.valid_ds.items, 'iloc', self.dls.valid_ds.items)[i] for i in idxs]
-                    self.valid_dl = self.dls.test_dl(test_items, with_labels=True)
-            self.learn.add_cb(FetchPredsCallback(dl=self.valid_dl, with_input=True, with_decoded=True, reorder=self.reorder))
-        except Exception as e:
-            self.log_preds = False
-            print(f'WandbCallback was not able to prepare a DataLoader for logging prediction samples -> {e}')
-    
+    if not self.log_preds: return
+    try:
+        if self.valid_dl is None:
+            ds = self.dls.valid_ds
+            self.n_preds = min(self.n_preds, len(ds))
+            idxs = random.Random(self.seed).sample(range(len(ds)), self.n_preds)
+            self.valid_dl = self.dls._sample_dl(ds.items, idxs)
+        self.learn.add_cb(FetchPredsCallback(dl=self.valid_dl, with_input=True, with_decoded=True, reorder=self.reorder))
+    except Exception as e:
+        self.log_preds = False
+        print(f'WandbCallback was not able to prepare a DataLoader for logging prediction samples -> {e}')
 
 # %% #bd1e6552
 @patch
@@ -117,7 +99,7 @@ def after_batch(self:WandbCallback):
         batch_time = time.perf_counter() - self.ti_batch
         self._wandb_step += 1
         self._wandb_epoch += 1/self.n_iter
-        hypers = {f'{k}_{i}':v for i,h in enumerate(self.opt.hypers) for k,v in h.items()}
+        hypers = {f'{k}_{i}':v for i,h in enumerate(get_hypers(self.opt)) for k,v in h.items()}
         wandb.log({'epoch': self._wandb_epoch, 'train_loss': self.smooth_loss, 'raw_loss': self.loss, **hypers}, step=self._wandb_step)
         wandb.log({'train_samples_per_sec': len(self.xb[0]) / batch_time}, step=self._wandb_step)
         
@@ -143,7 +125,7 @@ def after_epoch(self:WandbCallback):
     self._wandb_epoch = round(self._wandb_epoch)
     if self.log_preds and self.log_preds_every_epoch: self.log_predictions()
     wandb.log({'epoch': self._wandb_epoch}, step=self._wandb_step)
-    wandb.log({n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ['train_loss', 'epoch', 'time']}, step=self._wandb_step)
+    wandb.log(self._metrics(), step=self._wandb_step)
 
 
 
@@ -154,8 +136,7 @@ def after_fit(self:WandbCallback):
     if self.log_model:
         if self.save_model.last_saved_path is None: print('WandbCallback could not retrieve a model to upload')
         else:
-            metadata = {n:s for n,s in zip(self.recorder.metric_names, self.recorder.log) if n not in ['train_loss', 'epoch', 'time']}
-            log_model(self.save_model.last_saved_path, name=self.save_model.fname, metadata=metadata)                
+            log_model(self.save_model.last_saved_path, name=self.save_model.fname, metadata=self._metrics())
     self.run = True
     if self.log_preds: self.remove_cb(FetchPredsCallback)
     
@@ -178,13 +159,13 @@ def gather_args(self:Learner):
         args.update({f'input {n+1} dim {i+1}':d for n in range(n_inp) for i,d in enumerate(list(detuplify(xb[n]).shape))})
     except: print(f'Could not gather input dimensions')
     # other useful information
-    with ignore_exceptions():
+    with suppress(Exception):
         args['batch size'] = self.dls.bs
         args['batch per epoch'] = len(self.dls.train)
         args['model parameters'] = total_params(self.model)[0]
         args['device'] = self.dls.device.type
-        args['frozen'] = bool(self.opt.frozen_idx)
-        args['frozen idx'] = self.opt.frozen_idx
+        args['frozen'] = bool(self.frozen_idx)
+        args['frozen idx'] = self.frozen_idx
         args['dataset.tfms'] = f'{self.dls.dataset.tfms}'
         args['dls.after_item'] = f'{self.dls.after_item}'
         args['dls.before_batch'] = f'{self.dls.before_batch}'

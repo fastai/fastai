@@ -47,7 +47,7 @@ class TabularDataLoaders(DataLoaders):
     @delegates(TabDataLoader.__init__)
     def test_dl(self, 
         test_items, # Items to create new test `TabDataLoader` formatted the same as the training data
-        rm_type_tfms=None, # Number of `Transform`s to be removed from `procs`
+        rm_type_tfms=None, # Deprecated; ignored (kept for `DataLoaders.test_dl` compatibility)
         process:bool=True, # Apply validation `TabularProc`s to `test_items` immediately
         inplace:bool=False, # Keep separate copy of original `test_items` in memory if `False`
         **kwargs
@@ -56,6 +56,8 @@ class TabularDataLoaders(DataLoaders):
         to = self.train_ds.new(test_items, inplace=inplace)
         if process: to.process()
         return self.valid.new(to, **kwargs)
+
+    def _sample_dl(self, items, idxs): return self.test_dl(self._sample_rows(items, idxs), process=False)
 
 Tabular._dbunch_type = TabularDataLoaders
 TabularDataLoaders.from_csv = delegates(to=TabularDataLoaders.from_df)(TabularDataLoaders.from_csv)
