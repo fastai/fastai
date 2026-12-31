@@ -101,6 +101,7 @@ def resize_image(
             img = img.resize(new_sz, resample=resample)
         if n_channels == 3: img = img.convert("RGB")
         img.save(dest_fname, img_format, **kwargs)
+    elif ext is not None or img_format is not None: img.save(dest_fname, img_format, **kwargs)
     elif file != dest_fname : shutil.copy2(file, dest_fname)
 
 # %% #e9103784
