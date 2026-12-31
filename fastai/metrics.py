@@ -45,7 +45,7 @@ class AccumMetric(Metric):
         pred = learn.pred
         if self.activation in [ActivationType.Softmax, ActivationType.BinarySoftmax]:
             pred = F.softmax(pred, dim=self.dim_argmax)
-            if self.activation == ActivationType.BinarySoftmax: pred = pred[:, -1]
+            if self.activation == ActivationType.BinarySoftmax: pred = pred.select(ifnone(self.dim_argmax, 1), -1)
         elif self.activation == ActivationType.Sigmoid: pred = torch.sigmoid(pred)
         elif self.dim_argmax: pred = pred.argmax(dim=self.dim_argmax)
         if self.thresh:  pred = (pred >= self.thresh)
