@@ -94,7 +94,9 @@ class SaveModelCallback(TrackerCallback):
         self.last_saved_path = None
         store_attr('fname,every_epoch,at_end,with_opt')
 
-    def _save(self, name): self.last_saved_path = self.learn.save(name, with_opt=self.with_opt)
+    def _save(self, name):
+        self.last_saved_path = self.learn.save(name, with_opt=self.with_opt)
+        self._saved_fit_token = self.learn.__dict__.get('_fit_token')
 
     def after_epoch(self):
         "Compare the value monitored to its best score and save if best."
@@ -108,8 +110,11 @@ class SaveModelCallback(TrackerCallback):
 
     def after_fit(self, **kwargs):
         "Load the best model."
+        fit_token = self.learn.__dict__.get('_fit_token')
         if self.at_end: self._save(f'{self.fname}')
-        elif not self.every_epoch: self.learn.load(f'{self.fname}', with_opt=self.with_opt, weights_only=False)
+        elif not self.every_epoch and self.last_saved_path is not None:
+            if self.reset_on_fit and fit_token is not None and self.__dict__.get('_saved_fit_token') is not fit_token: return
+            self.learn.load(f'{self.fname}', with_opt=self.with_opt, weights_only=False)
 
 # %% #71413ed0
 class ReduceLROnPlateau(TrackerCallback):
