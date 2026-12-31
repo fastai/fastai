@@ -265,9 +265,20 @@ class Learner(GetAttr):
     def __exit__(self, exc_type, exc_value, tb): self(_after_epoch)
 
     def validation_context(self, cbs=None, inner=False):
+        @contextmanager
+        def _preserve_recorder():
+            rec = getattr(self, 'recorder', None)
+            if not hasattr(rec, 'values'): yield; return
+            state = {n:getattr(rec,n) for n in rec._stateattrs + ('metric_names',) if hasattr(rec,n)}
+            losses = [(m,vars(m).copy()) for m in (rec.loss,rec.smooth_loss)]
+            try: yield
+            finally:
+                for n,v in state.items(): setattr(rec,n,v)
+                for m,d in losses: m.__dict__ = d
+
         cms = [self.lock, self.no_logging(), self.no_mbar()]
         if cbs: cms.append(self.added_cbs(cbs))
-        if not inner: cms.append(self)
+        if not inner: cms += [_preserve_recorder(), self]
         return ContextManagers(cms)
 
     def validate(self, ds_idx=1, dl=None, cbs=None):
@@ -366,7 +377,7 @@ add_docs(Learner, "Group together a `model`, some `dls` and a `loss_func` to han
     one_batch="Train or evaluate `self.model` on batch `(xb,yb)`",
     all_batches="Train or evaluate `self.model` on all the batches of `self.dl`",
     fit="Fit `self.model` for `n_epoch` using `cbs`. Optionally `reset_opt`.",
-    validate="Validate on `dl` with potential new `cbs`.",
+    validate="Validate on `dl` with potential new `cbs`, keeping training records.",
     get_preds="Get the predictions and targets on the `ds_idx`-th dbunchset or `dl`, optionally `with_input` and `with_loss`",
     predict="Prediction on `item`, fully decoded, loss function decoded and probabilities",
     validation_context="A `ContextManagers` suitable for validation, with optional `cbs`",
