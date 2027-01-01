@@ -315,10 +315,11 @@ def SpearmanCorrCoef(dim_argmax=None, axis=0, nan_policy='propagate', **kwargs):
 
 # %% #b68d5c47
 def foreground_acc(inp, targ, bkg_idx=0, axis=1):
-    "Computes non-background accuracy for multiclass segmentation"
+    "Computes non-background accuracy for multiclass segmentation. Epoch averages skip batches with no foreground."
     targ = cast(targ.squeeze(1), TensorBase)
     mask = targ != bkg_idx
     return (inp.argmax(dim=axis)[mask]==targ[mask]).float().mean()
+foreground_acc._skip_nan = True
 
 # %% #4488b9a7
 class Dice(Metric):

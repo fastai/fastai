@@ -478,8 +478,16 @@ class AvgMetric(Metric):
     def reset(self):           self.total,self.count = 0.,0
     def accumulate(self, learn):
         bs = find_bs(learn.yb)
-        self.total += learn.to_detach(self.func(learn.pred, *learn.yb))*bs
-        self.count += bs
+        val = self.func(learn.pred, *learn.yb)
+        func = self.func.func if isinstance(self.func, partial) else self.func
+        if getattr(func, '_skip_nan', False) is True:
+            # Gather both terms so a missing score on one worker doesn't discard other workers' scores.
+            missing = val.isnan()
+            val,weight = learn.to_detach((val.masked_fill(missing, 0), (~missing).float()))
+            weight = weight.item()
+        else: val,weight = learn.to_detach(val),1
+        self.total += val*bs
+        self.count += weight*bs
     @property
     def value(self): return self.total/self.count if self.count != 0 else None
     @property
