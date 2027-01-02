@@ -406,7 +406,7 @@
 ### Breaking changes
 
 - Distributed training now uses Hugging Face Accelerate, rather than fastai's launcher.
-  Distributed training is now supported in a notebook -- see [this tutorial](https://docs.fast.ai/tutorial.distributed) for details
+  Distributed training is now supported in a notebook -- see [this tutorial](https://docs.fast.ai/tutorials/intermediate/tutorial.distributed.html) for details
 
 ### New Features
 
